@@ -44,8 +44,8 @@ dev = [
     # tai42-kit 26 release requires tai42-contract 32, so the kit floor is the
     # first release of its major; each range accepts every later minor within its
     # major. Installed via `uv sync --extra dev` in CI.
-    "tai42-contract>=32,<33",
-    "tai42-kit>=26,<27",
+    "tai42-contract>=32,<34",
+    "tai42-kit>=26,<28",
 ]
 test-integration = [
     "testcontainers[postgres]>=4.0",
