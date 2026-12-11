@@ -42,10 +42,11 @@ dev = [
     # against PluginSpec from tai42-contract, and scans its mcp.env markers and
     # in-package docs with tai42-kit (scan_env_marker_refs, validate_docs). Every
     # tai42-kit 26 release requires tai42-contract 32, so the kit floor is the
-    # first release of its major; each range accepts every later minor within its
-    # major. Installed via `uv sync --extra dev` in CI.
-    "tai42-contract>=32,<34",
-    "tai42-kit>=26,<28",
+    # first release of its major. The ranges admit contracts 32 to 34 and kits 26
+    # to 28, whose changes these validators do not use, and stop before contract 35
+    # and kit 29. Installed via `uv sync --extra dev` in CI.
+    "tai42-contract>=32,<35",
+    "tai42-kit>=26,<29",
 ]
 test-integration = [
     "testcontainers[postgres]>=4.0",
