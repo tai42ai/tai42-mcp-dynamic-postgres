@@ -1371,19 +1371,19 @@ wheels = [
 
 [[package]]
 name = "tai42-contract"
-version = "35.0.0"
+version = "35.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ff/0b/084b9cd308af8372452dfe364c8de7e20b1f029fd4ed88d51d6666ed42a9/tai42_contract-35.0.0.tar.gz", hash = "sha256:0e8b3294461d932ada2ba10a707eee037df6de939c8701c967403308fd7c3436", size = 385965, upload-time = "2026-12-12T10:04:19.452Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/06/85/58a4af14b16104f4b54bbf20f0253182b841de5f3d7e9068f4f3b9a764a1/tai42_contract-35.1.0.tar.gz", hash = "sha256:d6c833c029301873b164aa19d918ed72f98a726743595295ced2129bfb2c242b", size = 386471, upload-time = "2026-12-12T20:41:10.608Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6b/df/060e72844b4aba9547b773cadb769472d17dcd9aabd35ed812f00cbf6fb8/tai42_contract-35.0.0-py3-none-any.whl", hash = "sha256:449a386ff2398ea1d57af9287490a2bfb43e7a1e1a8d538dfc1eb73dfaff4cf2", size = 470097, upload-time = "2026-12-12T10:04:17.629Z" },
+    { url = "https://files.pythonhosted.org/packages/77/59/503dcd51d8abe42054a3d29c35329c24747fc1dd861bbb620dad07c1e26c/tai42_contract-35.1.0-py3-none-any.whl", hash = "sha256:11bd513da9b47cdf2c2a1e332fb916676756bfe718e490831c299805c93bf57a", size = 470545, upload-time = "2026-12-12T20:41:08.82Z" },
 ]
 
 [[package]]
 name = "tai42-kit"
-version = "28.0.1"
+version = "30.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1406,9 +1406,9 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "tai42-contract" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cb/37/4e47fd54cd6078a3aa1ad76f65a99963e2db90eb064a280345bfa94818ab/tai42_kit-28.0.1.tar.gz", hash = "sha256:63b9eab69aafaa1f5a5e5acd11b4cff771a1ea2132837971e54de30eb717e4b8", size = 607923, upload-time = "2026-12-12T10:04:24.951Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/e9/506a74cf8bd51e399c91b75b17f882ff047c0234e4f2e3839123ae8bc669/tai42_kit-30.0.0.tar.gz", hash = "sha256:93edadeada82759f2f7614950ff8f430ce59dab7b044d49a83f588f34b543b66", size = 628895, upload-time = "2026-12-14T01:10:07.041Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d0/89/c99bd42ae0877ca68b3a8dd86ef6239ebf8d514891a4ad8a09ba425d4293/tai42_kit-28.0.1-py3-none-any.whl", hash = "sha256:4241f0e110749689619322c08ee2112bf1dcb123d4098cec440a33c9c88d18b3", size = 735523, upload-time = "2026-12-12T10:04:23.588Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/87/dd0cfb7fa66e6f88ec76d797a43e06e100d101518e13522f4c5c04d49883/tai42_kit-30.0.0-py3-none-any.whl", hash = "sha256:3c371a375b5e6cc1f75291079a9d08ef05f39d0f36039086b714e6e2f6d05d3a", size = 760280, upload-time = "2026-12-14T01:10:05.358Z" },
 ]
 
 [[package]]
@@ -1451,8 +1451,8 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
     { name = "python-dotenv", specifier = ">=1.1.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
-    { name = "tai42-contract", marker = "extra == 'dev'", specifier = ">=32,<36" },
-    { name = "tai42-kit", marker = "extra == 'dev'", specifier = ">=26,<29" },
+    { name = "tai42-contract", marker = "extra == 'dev'", specifier = ">=35.1,<36" },
+    { name = "tai42-kit", marker = "extra == 'dev'", specifier = ">=30.0,<31" },
     { name = "testcontainers", extras = ["postgres"], marker = "extra == 'test-integration'", specifier = ">=4.0" },
 ]
 provides-extras = ["dev", "test-integration"]
