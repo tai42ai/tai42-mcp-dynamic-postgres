@@ -41,11 +41,11 @@ dev = [
     # test validates the authored tai-plugin.yml (kind: mcp-server, contract-less)
     # against PluginSpec from tai42-contract, and scans its mcp.env markers and
     # in-package docs with tai42-kit (scan_env_marker_refs, validate_docs). The
-    # kit floor is the first release of its major; tai42-kit 31.0 requires
+    # kit floor is the first release of its major; tai42-kit 32.0 requires
     # tai42-contract >=36.0, so the contract floor matches it. Both ranges stop
     # before the next major. Installed via `uv sync --extra dev` in CI.
     "tai42-contract>=36.0,<37",
-    "tai42-kit>=31.0,<32",
+    "tai42-kit>=32.0,<33",
 ]
 test-integration = [
     "testcontainers[postgres]>=4.0",
