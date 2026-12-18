@@ -1383,7 +1383,7 @@ wheels = [
 
 [[package]]
 name = "tai42-kit"
-version = "32.0.0"
+version = "33.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1406,9 +1406,9 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "tai42-contract" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b6/24/3c20d5df2bfe8dc74940abc6c67819c45f8504e5566f55133dd6ee40a3fd/tai42_kit-32.0.0.tar.gz", hash = "sha256:dff21a39f3f33c53fe0bd37b20dbec615af74d82ae51f771cb5cc1d158c53191", size = 641354, upload-time = "2026-12-17T15:14:38.319Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d0/25/b9cc4260d54d362f07f3ecdb4d17309d654532d434ab913762d7e815671f/tai42_kit-33.0.0.tar.gz", hash = "sha256:4a6655d0d68f03d358e6d63f64fc454ab7d0beb963f7fd79013f057e52987713", size = 643995, upload-time = "2026-12-18T09:56:55.148Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/ab/0b0c4a9c10667863026a899717a3e641cc5ec3ae3aacf1f59f92059ea657/tai42_kit-32.0.0-py3-none-any.whl", hash = "sha256:779f8a078fd6a3bdd86a23de7ed5e42fb5cf9d408930367c113ae753ea9418c4", size = 774001, upload-time = "2026-12-17T15:14:36.935Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/9a/6fa21f34bfb4078b38b31a5126676b59f1ba960e699a1bd74bb2c7d4b5ba/tai42_kit-33.0.0-py3-none-any.whl", hash = "sha256:5485ccdb76ad578acb0c700333fac381d37554744309cf8ca45eec4209ee85c5", size = 777185, upload-time = "2026-12-18T09:56:53.184Z" },
 ]
 
 [[package]]
@@ -1452,7 +1452,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.1.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "tai42-contract", marker = "extra == 'dev'", specifier = ">=36.0,<37" },
-    { name = "tai42-kit", marker = "extra == 'dev'", specifier = ">=32.0,<33" },
+    { name = "tai42-kit", marker = "extra == 'dev'", specifier = ">=33.0,<34" },
     { name = "testcontainers", extras = ["postgres"], marker = "extra == 'test-integration'", specifier = ">=4.0" },
 ]
 provides-extras = ["dev", "test-integration"]
