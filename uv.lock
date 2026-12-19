@@ -1447,7 +1447,7 @@ wheels = [
 
 [[package]]
 name = "tai42-mcp-dynamic-postgres"
-version = "0.5.14"
+version = "0.5.15"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
