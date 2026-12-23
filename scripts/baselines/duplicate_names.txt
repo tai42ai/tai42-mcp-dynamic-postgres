@@ -1,0 +1,5 @@
+# The public names two modules or more define today, an entry for each such module: `<kind> <name>: <module>`.
+name JoinCondition: gen/builders/select_joined_gen.py
+name JoinCondition: gen/templates/select_joined.py
+name JoinStep: gen/builders/select_joined_gen.py
+name JoinStep: gen/templates/select_joined.py

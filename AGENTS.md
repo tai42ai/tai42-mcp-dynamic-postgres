@@ -25,6 +25,7 @@ uv run ruff check .
 uv run ruff format --check .
 uv run pyright
 uv run --python 3.13 pytest --cov --cov-report=term-missing
+bash scripts/whole_repo_checks.sh
 uv sync --locked --python 3.13 --extra dev --extra test-integration
 uv run pytest -m integration
 ```

@@ -37,6 +37,10 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6",
     "pyright>=1.1.390",
+    # Import layers of the package; duplicate code and dead code over all the Python files.
+    "import-linter>=2.18",
+    "jscpd>=5.4.4",
+    "vulture>=2.16",
     # Dev-only validators; the shipped package imports no tai42 code. The spec
     # test validates the authored tai-plugin.yml (kind: mcp-server, contract-less)
     # against PluginSpec from tai42-contract, and scans its mcp.env markers and
@@ -74,6 +78,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests", "scripts"]
+pythonpath = ["scripts"]
 # Integration tests are opt-in (need Docker); run them with `pytest -m integration`.
 addopts = "-m 'not integration'"
 markers = [
@@ -141,11 +146,50 @@ convention = "google"
 # Tests carry no size or complexity cap, and assert / exec / bind-all-interfaces
 # are legitimate inside the suite. Docstrings are not required on test helpers.
 "tests/**" = ["C901", "PLR0912", "PLR0915", "S101", "S102", "S104", "D"]
-# This CLI diagnostic reports offenders on stdout.
+# These CLI diagnostics report offenders on stdout.
 "scripts/check_file_size.py" = ["T201"]
+"scripts/baseline.py" = ["T201"]
+# It runs jscpd, a tool of the environment, with fixed arguments.
+"scripts/check_duplicate_code.py" = ["S603"]
 "scripts/test_check_file_size.py" = ["S101", "C901", "PLR0912", "PLR0915", "D"]
+# A test is made of asserts, and its name says what a docstring would.
+"scripts/test_*.py" = ["S101", "D"]
 
 [tool.pyright]
 include = ["src"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
+
+[tool.importlinter]
+root_package = "tai42_mcp_dynamic_postgres"
+
+[[tool.importlinter.contracts]]
+name = "The command line sits above the generator, which sits above the app, the database and the settings"
+type = "layers"
+containers = ["tai42_mcp_dynamic_postgres"]
+exhaustive = true
+layers = ["cli", "gen", "core | tools", "database", "config"]
+
+[[tool.importlinter.contracts]]
+name = "Loading sits above generation and the tools' runtime, which are independent of each other"
+type = "layers"
+containers = ["tai42_mcp_dynamic_postgres.gen"]
+exhaustive = true
+layers = ["loader", "builders | templates", "schema | order", "filters", "vector"]
+
+[tool.vulture]
+# The tests are scanned too: only generated code and the tests call the tools' runtime functions.
+paths = ["src", "scripts", "tests"]
+# pydantic calls the validators.
+ignore_decorators = ["@model_validator"]
+ignore_names = [
+    # pydantic reads a model's configuration, and `model_dump` reads the filter operators.
+    "model_config",
+    "eq", "ne", "gt", "gte", "lt", "lte", "like", "not_like", "ilike", "not_ilike", "in_", "not_in", "between", "is_null",
+    # pydantic fills the fields of the tests' row models.
+    "qty",
+    # pytest reads a module's marks and calls its hooks.
+    "pytestmark", "pytest_addoption",
+    # A test double repeats the signature it stands in for.
+    "exc", "table_name",
+]

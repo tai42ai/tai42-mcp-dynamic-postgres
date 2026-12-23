@@ -1,0 +1,4 @@
+# The places that go on after an error without raising or returning a failure exit code today:
+# `<module> <function>: except <type>: <the statement it goes on by>`, or `<module> <function>: suppress(<type>)`.
+cli/main.py runner: except Exception: logging.exception('Error during connection pool closure')
+database/connection.py get_async_connection: except Exception: logger.exception('Failed to reset autocommit before returning connection to the pool')

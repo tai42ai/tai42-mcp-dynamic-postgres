@@ -1,0 +1,23 @@
+# The blocks of code that stand in two places today, one line per place:
+# `clone <digest of the text jscpd reports it shares with another copy>: <file>`; `#2` marks a file's second place.
+clone 0bc90ec8d5bf: src/tai42_mcp_dynamic_postgres/gen/templates/delete.py
+clone 0bc90ec8d5bf: src/tai42_mcp_dynamic_postgres/gen/templates/update.py
+clone 1979eec7288e: tests/test_loader.py
+clone 1979eec7288e: tests/test_loader.py #2
+clone 2021bbcf1b3f: tests/test_loader.py
+clone 2021bbcf1b3f: tests/test_loader.py #2
+clone 44c781b53d48: src/tai42_mcp_dynamic_postgres/gen/templates/select.py
+clone 44c781b53d48: src/tai42_mcp_dynamic_postgres/gen/templates/select_joined.py
+clone 50bde12d0dcc: src/tai42_mcp_dynamic_postgres/gen/builders/select_gen.py
+clone 75ea3766a3ee: tests/test_loader.py
+clone 75ea3766a3ee: tests/test_loader.py #2
+clone 773a544929eb: tests/test_loader.py
+clone 773a544929eb: tests/test_loader.py #2
+clone 95eb25f50b23: tests/test_loader.py
+clone ae623158c0f9: tests/test_generators.py
+clone b9d497ce50d0: src/tai42_mcp_dynamic_postgres/cli/main.py
+clone b9d497ce50d0: src/tai42_mcp_dynamic_postgres/cli/main.py #2
+clone f1de0e0ba9f1: src/tai42_mcp_dynamic_postgres/gen/builders/select_joined_gen.py
+clone fad326da801d: tests/test_loader.py
+clone fad326da801d: tests/test_loader.py #2
+clone fad326da801d: tests/test_loader.py #3

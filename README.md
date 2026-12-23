@@ -86,6 +86,7 @@ uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync pyright
 uv run --no-sync pytest --cov --cov-report=term-missing                 # unit tests
+bash scripts/whole_repo_checks.sh       # duplicates, import layers, guarded doors, dead code
 uv run --no-sync pytest -m integration  # CRUD tests against real Postgres (needs Docker)
 ```
 
