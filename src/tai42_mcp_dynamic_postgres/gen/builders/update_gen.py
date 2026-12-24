@@ -6,6 +6,7 @@ from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
     TOOL_IMPORTS,
     Chunk,
     TableGen,
+    can_choose_rows,
     column_values_source,
     names,
     written_columns,
@@ -61,9 +62,9 @@ class UpdateGen(TableGen):
     def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
         """Build the update model and tool code for ``table_info``, or None to skip it."""
         included = self.included(table_info.updatable)
-        # No column left to update -> the tool can never set a field and
+        # No column left to update, or no way to say which rows -> the tool
         # raises on every call. Skip rather than register a dead tool.
-        if not included:
+        if not (included and can_choose_rows(table_info, self.allow_unfiltered)):
             return None
 
         # Every field may be left out (partial update).

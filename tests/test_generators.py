@@ -265,18 +265,22 @@ def test_each_verb_has_the_columns_the_role_may_use_with_it():
 
 
 @pytest.mark.parametrize(
-    ("columns", "may_delete", "tools"),
+    ("columns", "may_delete", "allow_unfiltered", "tools"),
     [
-        ([col("a", "int", insertable=False, updatable=False)], False, ["select"]),
-        ([col("a", "int", readable=False, updatable=False)], False, ["insert"]),
-        # Neither can say which rows it means.
-        ([col("a", "int", readable=False, insertable=False)], True, []),
-        ([col("a", "int", insertable=False, updatable=False)], True, ["select", "delete"]),
+        ([col("a", "int", insertable=False, updatable=False)], False, True, ["select"]),
+        ([col("a", "int", readable=False, updatable=False)], False, True, ["insert"]),
+        # With no column to filter by, a call can only mean every row.
+        ([col("a", "int", readable=False, insertable=False)], True, False, []),
+        ([col("a", "int", readable=False, insertable=False)], True, True, ["update", "delete"]),
+        ([], True, False, []),
+        ([], True, True, ["delete"]),
+        ([col("a", "int", insertable=False, updatable=False)], True, False, ["select", "delete"]),
     ],
 )
-def test_a_verb_the_role_may_not_use_has_no_tool(columns, may_delete, tools):
+def test_a_verb_the_role_may_not_use_has_no_tool(columns, may_delete, allow_unfiltered, tools):
     tbl = schema(table("public.t", columns, may_delete=may_delete))
-    gens = (SelectGen(), InsertGen(), UpdateGen(), DeleteGen())
+    writes = (gen(allow_unfiltered=allow_unfiltered) for gen in (UpdateGen, DeleteGen))
+    gens = (SelectGen(), InsertGen(), *writes)
     assert [gen.prefix for gen in gens if "async def" in generated(gen, tables=tbl, fks=[])] == tools
 
 

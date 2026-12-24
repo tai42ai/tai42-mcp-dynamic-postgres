@@ -47,6 +47,11 @@ def written_columns(columns: Iterable[ColumnInfo]) -> List[Tuple[str, str]]:
     return [(col.name, col.python_type if col.nullable else strip_optional(col.python_type)) for col in columns]
 
 
+def can_choose_rows(table_info: TableInfo, allow_unfiltered: bool) -> bool:
+    """Whether an update or a delete can say which rows it writes: by a column to filter by, or as all of them."""
+    return bool(table_info.readable) or allow_unfiltered
+
+
 class BaseGen(ABC):
     """Base for a generator that emits one tool module for a given operation prefix."""
 

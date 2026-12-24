@@ -60,7 +60,8 @@ GRANT SELECT (id, name) ON app.people TO agent;
 The role's rights also decide what the agent sees. A table gets a tool for each
 verb the role holds on it, and a tool names only the columns the role may use with
 that verb: a table or column the role has no right on appears nowhere. `update_*`
-and `delete_*` also need `SELECT` on the columns that filter the rows. A right the
+and `delete_*` also need `SELECT` on the columns that filter the rows; a role that can
+read no column of a table gets the two only with `--allow-unfiltered`, for all its rows. A right the
 role has through ownership, another role or `PUBLIC` counts; `search_path` plays no
 part. Anything the role cannot do, the agent cannot do — regardless of what tools
 are generated. A foreign table, and the tables and views an extension brings, get no

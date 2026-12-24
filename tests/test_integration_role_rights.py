@@ -66,6 +66,26 @@ async def test_a_role_with_rights_on_some_columns_gets_tools_that_work(as_agent)
         assert await call("delete_app_ev", where={"state": {"eq": "new"}}) == 1
 
 
+async def test_a_role_that_reads_no_column_writes_every_row_where_the_start_allows_it(as_agent):
+    await as_agent(
+        "CREATE TABLE app.ev (n int, words tsvector)",
+        "CREATE TABLE app.log (n int, words tsvector)",
+        "INSERT INTO app.ev VALUES (1), (2)",
+        "INSERT INTO app.log VALUES (1), (2), (3)",
+        "GRANT UPDATE (n), DELETE ON app.ev TO agent",
+        "GRANT DELETE ON app.log TO agent",
+    )
+    async with served() as call:
+        assert call.tools == {}
+    async with served(allow_unfiltered=True) as call:
+        assert set(call.tools) == {"update_app_ev", "delete_app_ev", "delete_app_log"}
+        with pytest.raises(ToolError, match="Unknown filter field 'n'"):
+            await call("delete_app_ev", where={"n": {"eq": 1}})
+        assert await call("update_app_ev", data={"n": 5}) == 2
+        assert await call("delete_app_ev") == 2
+        assert await call("delete_app_log") == 3
+
+
 async def test_a_type_without_a_mapping_stops_the_start_until_the_role_loses_the_column(as_agent, pg_dsn):
     await as_agent("CREATE TABLE app.docs (id int, words tsvector)", "GRANT SELECT ON app.docs TO agent")
     with pytest.raises(ValueError, match=r"Column 'words' of table 'app.docs'.*'tsvector'"):

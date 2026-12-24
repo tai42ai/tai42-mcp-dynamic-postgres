@@ -67,13 +67,13 @@ class TableInfo:
 
     @property
     def updatable(self) -> List[ColumnInfo]:
-        """Columns an UPDATE may set; none when the role can name no column to select the rows by."""
-        return [col for col in self.columns if self.writable and self.readable and col.updatable]
+        """Columns an UPDATE may set."""
+        return [col for col in self.columns if self.writable and col.updatable]
 
     @property
     def deletable(self) -> bool:
-        """Whether a DELETE may run and select its rows by a column."""
-        return self.writable and self.may_delete and bool(self.readable)
+        """Whether a DELETE may run."""
+        return self.writable and self.may_delete
 
 
 # A foreign key as (table, [columns], ref_table, [ref_columns]); columns are
@@ -105,8 +105,9 @@ def _require_safe_identifier(kind: str, name: str, owner: str = "") -> None:
 
 
 # Ordinary ('r'), partitioned ('p'), view ('v'), and materialized view ('m')
-# relations, with the columns the role holds any right on. Temporary ones are left out, and those an extension made:
-# they are its own, and it may grant them to PUBLIC, which only their owner can take back.
+# relations, with the columns the role holds any right on, and all of a table it may delete from.
+# Temporary ones are left out, and those an extension made: they are its own, and it may grant them
+# to PUBLIC, which only their owner can take back.
 # has_default covers explicit DEFAULTs and identity columns, so those columns can
 # be omitted on insert. is_enum speaks of the elements where the type is an array.
 # A type is named without its modifier, which may stand anywhere in the name: numeric(10,2),
@@ -155,7 +156,7 @@ _COLUMN_QUERY = """
       AND NOT a.attisdropped
       AND n.nspname NOT IN ('pg_catalog', 'information_schema')
       AND has_schema_privilege(n.oid, 'USAGE')
-      AND has_column_privilege(c.oid, a.attnum, 'SELECT, INSERT, UPDATE')
+      AND (has_column_privilege(c.oid, a.attnum, 'SELECT, INSERT, UPDATE') OR has_table_privilege(c.oid, 'DELETE'))
     ORDER BY n.nspname, c.relname, a.attnum;
 """
 
@@ -207,15 +208,17 @@ def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
         _require_safe_identifier("schema", schema)
         _require_safe_identifier("table", table, f" of schema {schema!r}")
         key = f"{schema}.{table}"
+        if key not in tables:
+            tables[key] = TableInfo(
+                schema=schema, name=table, kind=kind, columns=[], primary_key=[], may_delete=may_delete
+            )
+        if not any(rights):
+            continue
         _require_safe_identifier("column", column, f" of table {key!r}")
         try:
             python_type = sql_type_to_python_type(col_type, nullable=not never_null, is_enum=is_enum)
         except ValueError as error:
             raise ValueError(f"Column {column!r} of table {key!r}: {error} To leave it out: {_LEAVE_OUT}") from error
-        if key not in tables:
-            tables[key] = TableInfo(
-                schema=schema, name=table, kind=kind, columns=[], primary_key=[], may_delete=may_delete
-            )
         readable, insertable, updatable = rights
         tables[key].columns.append(
             ColumnInfo(

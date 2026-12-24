@@ -2,7 +2,13 @@
 
 from typing import Optional
 
-from tai42_mcp_dynamic_postgres.gen.builders.base_gen import TOOL_IMPORTS, Chunk, TableGen, column_values_source
+from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
+    TOOL_IMPORTS,
+    Chunk,
+    TableGen,
+    can_choose_rows,
+    column_values_source,
+)
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import TableInfo
 
 _FUNC_PREFIX = "delete"
@@ -43,7 +49,7 @@ class DeleteGen(TableGen):
 
     def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
         """Build the delete tool code for ``table_info`` (no model), or None to skip it."""
-        if not table_info.deletable:
+        if not (table_info.deletable and can_choose_rows(table_info, self.allow_unfiltered)):
             return None
         tool_code = self.template.format(
             func_name=self.func_name(table_info.qualified),
