@@ -36,6 +36,9 @@ GOES_ON_BY_DESIGN = {
     "cli/main.py main: except KeyboardInterrupt: os._exit(INTERRUPTED)": (
         "It does not go on: the process ends there, with the exit code of an interrupt."
     ),
+    "cli/main.py main: except asyncio.CancelledError: os._exit(0)": (
+        "It does not go on: SIGTERM asked the process to end, and it ends there."
+    ),
     "database/connection.py get_async_connection: except Exception: "
     "logger.exception('Failed to reset autocommit before returning connection to the pool')": (
         "The reset fails only on a connection that is broken or still busy, and the pool discards either when it is "

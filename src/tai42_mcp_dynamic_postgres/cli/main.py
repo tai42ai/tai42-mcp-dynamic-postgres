@@ -3,7 +3,9 @@
 import asyncio
 import logging
 import os
+import signal
 import sys
+from collections.abc import Coroutine
 from typing import Any, Literal, Optional, Tuple
 
 import click
@@ -22,17 +24,34 @@ INTERRUPTED = 130
 TransportName = Literal["stdio", "http", "sse", "streamable-http"]
 
 
-async def _serve_stdio() -> None:
-    """Serve over stdio until the client ends it.
+async def _serve(transport: TransportName, **address: Any) -> None:
+    """Serve until the client or a signal ends it.
 
-    A cancellation cancels the server and does not wait for it: its read of stdin blocks a thread that only the client's
-    next line, or its end, sets free.
+    A cancellation cancels the server and does not wait for it: over stdio its read of stdin blocks a thread that only
+    the client's next line, or its end, sets free. Over HTTP uvicorn takes a signal, shuts down and raises it again.
     """
-    serving = asyncio.ensure_future(mcp_app.run_async(transport="stdio"))
+    serving = asyncio.ensure_future(mcp_app.run_async(transport=transport, **address))
     try:
         await asyncio.shield(serving)
     finally:
         serving.cancel()
+
+
+async def _until_terminated(running: Coroutine[Any, Any, Optional[int]]) -> Optional[int]:
+    """Await ``running``; SIGTERM cancels it, as an interrupt does.
+
+    Without a handler the signal ends the process on the spot, or does nothing to the first process of a container.
+    """
+    loop, task = asyncio.get_running_loop(), asyncio.ensure_future(running)
+
+    def terminate(_signal: int, _frame: Any) -> None:
+        loop.call_soon_threadsafe(task.cancel)
+
+    before = signal.signal(signal.SIGTERM, terminate)
+    try:
+        return await task
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 async def runner(
@@ -74,16 +93,11 @@ async def runner(
             pass
 
         failure = "Server terminated with an unexpected error"
-        if transport == "stdio":
-            await _serve_stdio()
-        else:
-            await mcp_app.run_async(transport=transport, host=host, port=port)
+        await _serve(transport, **({} if transport == "stdio" else {"host": host, "port": port}))
     except Exception:
         logging.exception(failure)
         return 1
     finally:
-        # Closes the pool on every path the app lifespan does not: a failed start,
-        # and an interrupt over stdio. No-op when no pool is open.
         await close_connection_pool()
     return None
 
@@ -168,10 +182,12 @@ def main(**options: Any) -> None:
         raise click.ClickException(str(error)) from error
     with asyncio.Runner() as loop:
         try:
-            sys.exit(loop.run(runner(**options)))
+            sys.exit(loop.run(_until_terminated(runner(**options))))
+        # The runner is over and the pool closed. An orderly exit would wait for the read of stdin.
         except KeyboardInterrupt:
-            # The runner is over and the pool closed. An orderly exit would wait for the read of stdin.
             os._exit(INTERRUPTED)
+        except asyncio.CancelledError:
+            os._exit(0)
 
 
 if __name__ == "__main__":

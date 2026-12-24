@@ -1,1 +1,1 @@
-"""The shared FastMCP application and its connection-pool lifespan."""
+"""The shared FastMCP application."""

@@ -1,6 +1,6 @@
-"""Unit tests for the CLI runner and the app lifespan: transport selection,
-stdio/host-port validation, and pool open/close around the server run. The tool
-loader, connection pool, and FastMCP server are stubbed.
+"""Unit tests for the CLI runner: transport selection, stdio/host-port validation,
+what is said of a failure, and the pool's closing and the exit code on each way out.
+The tool loader, connection pool, and FastMCP server are stubbed.
 """
 
 import asyncio
@@ -143,19 +143,27 @@ def test_a_pool_that_fails_to_close_fails_the_command(runner_env, monkeypatch, c
 
 
 @pytest.mark.usefixtures("interruptible")
+@pytest.mark.parametrize(("sent", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 0)])
 @pytest.mark.parametrize("arguments", [[], ["-t", "http"]])
-def test_an_interrupt_ends_with_its_code_and_closes_the_pool(runner_env, monkeypatch, arguments):
+def test_a_signal_ends_with_its_code_and_closes_the_pool_whole(runner_env, monkeypatch, arguments, sent, code):
     main_mod, calls = runner_env
 
-    async def interrupted_run(**_options):
-        signal.raise_signal(signal.SIGINT)
-        await asyncio.sleep(60)
+    async def signalled_run(**_options):
+        signal.raise_signal(sent)
+        # As uvicorn does, which raises the signal once it has shut down, this ends without a wait after it.
 
-    monkeypatch.setattr(main_mod.mcp_app, "run_async", interrupted_run)
+    async def slow_close():
+        await asyncio.sleep(0.01)
+        calls["closed"] += 1
+
+    before = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(main_mod.mcp_app, "run_async", signalled_run)
+    monkeypatch.setattr(main_mod, "close_connection_pool", slow_close)
     # The command ends the process on the spot; here that would end the tests.
     monkeypatch.setattr(main_mod.os, "_exit", sys.exit)
     result = CliRunner().invoke(main_mod.main, arguments)
-    assert result.exit_code == 130
+    assert result.exit_code == code
+    assert signal.getsignal(signal.SIGTERM) is before
     assert "Aborted" not in result.output
     assert calls["closed"] == 1
 
@@ -244,37 +252,13 @@ def test_the_command_line_reaches_the_loader_and_the_server(runner_env):
     assert calls["run_async"] == {"transport": "sse", "host": "127.0.0.2", "port": 9001}
 
 
-async def test_the_server_gives_its_own_name_and_version(monkeypatch):
-    import tai42_mcp_dynamic_postgres.core.app as app_mod
+async def test_the_server_gives_its_own_name_and_version():
+    from tai42_mcp_dynamic_postgres.core.app import mcp_app
 
-    async def no_pool():
-        pass
-
-    monkeypatch.setattr(app_mod, "get_connection_pool", no_pool)
-    monkeypatch.setattr(app_mod, "close_connection_pool", no_pool)
-    async with Client(app_mod.mcp_app) as client:
+    async with Client(mcp_app) as client:
         served = client.initialize_result.serverInfo
     assert served.name == "tai42-mcp-dynamic-postgres"
     assert served.version == version("tai42-mcp-dynamic-postgres")
-
-
-async def test_app_lifespan_opens_and_closes_pool(monkeypatch):
-    import tai42_mcp_dynamic_postgres.core.app as app_mod
-
-    events = []
-
-    async def fake_get():
-        events.append("open")
-
-    async def fake_close():
-        events.append("close")
-
-    monkeypatch.setattr(app_mod, "get_connection_pool", fake_get)
-    monkeypatch.setattr(app_mod, "close_connection_pool", fake_close)
-
-    async with app_mod.lifespan(app_mod.mcp_app):
-        assert events == ["open"]
-    assert events == ["open", "close"]
 
 
 def run_command(*arguments):

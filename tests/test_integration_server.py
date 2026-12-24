@@ -185,8 +185,9 @@ def free_port():
 
 
 @pytest.mark.usefixtures("db", "interruptible")
+@pytest.mark.parametrize(("sent", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 0)])
 @pytest.mark.parametrize("transport", ["stdio", "http"])
-async def test_an_interrupted_server_ends_with_130(transport):
+async def test_a_server_ends_at_a_signal_with_its_code(transport, sent, code):
     port = free_port()
     arguments = [] if transport == "stdio" else ["-t", transport, "--port", str(port)]
     process = subprocess.Popen(
@@ -201,8 +202,8 @@ async def test_an_interrupted_server_ends_with_130(transport):
             assert "serverInfo" in process.stdout.readline()
         else:
             wait_for(lambda: accepts_connections(port))
-        process.send_signal(signal.SIGINT)
-        assert process.wait(timeout=30) == 130
+        process.send_signal(sent)
+        assert process.wait(timeout=30) == code
         errors = process.stderr.read()
         assert "Aborted" not in errors
         assert "Traceback" not in errors
