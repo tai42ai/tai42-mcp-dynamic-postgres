@@ -26,7 +26,7 @@ dependencies = [
     "psycopg[binary]>=3.2.9",
     # Before 3.3.1 its wait for a connection drops a cancel that comes as the connection does.
     "psycopg-pool>=3.3.1",
-    "pydantic-settings>=2.10.1",
+    "pydantic-settings>=2.11.0",
     "pydantic>=2.14",
     "python-dotenv>=0.21.0",
     "fastmcp>=3.0.1",
