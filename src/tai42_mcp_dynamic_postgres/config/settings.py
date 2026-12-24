@@ -33,7 +33,6 @@ class PostgresSettings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX,
-        env_file=ENV_FILE,
         # A program that forwards a variable it has no value for sets it empty.
         env_ignore_empty=True,
         # The file may hold the variables of other programs.

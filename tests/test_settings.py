@@ -45,6 +45,16 @@ def test_a_value_of_the_env_file_is_read_as_written(set_settings, tmp_path, quot
     assert (settings.host, settings.port) == ("from_file", 5432)
 
 
+def test_the_env_file_is_read_once(set_settings, tmp_path, caplog):
+    (tmp_path / ".env").write_text("PG_DB=from_file\nPG_USER=from_file\nnot a setting\nPG_PASSWORD=from_file\n")
+    set_settings(PG_DB=None, PG_USER=None, PG_PASSWORD=None)
+    with caplog.at_level("WARNING", logger="dotenv"):
+        settings = postgres_settings()
+    # The parser warns of the line it cannot read each time it reads the file.
+    assert len([message for message in caplog.messages if "could not parse statement" in message]) == 1
+    assert (settings.db, settings.user, settings.password.get_secret_value()) == ("from_file",) * 3
+
+
 def test_an_empty_variable_is_an_absent_one(set_settings, tmp_path):
     set_settings(PG_DB="", PG_USER="", PG_PASSWORD="", PG_HOST="", PG_PORT="")
     assert refused()[0] == ["PG_DB", "PG_PASSWORD", "PG_USER"]
