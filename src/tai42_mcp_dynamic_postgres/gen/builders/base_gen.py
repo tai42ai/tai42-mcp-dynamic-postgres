@@ -35,6 +35,11 @@ def column_values_source(columns: Iterable[Tuple[str, ColumnInfo]]) -> str:
     return "{" + ", ".join(f"{name!r}: ColumnValue({python_type}{form})" for name, form, python_type in values) + "}"
 
 
+def may_hold_null(annotation: str) -> bool:
+    """Whether a column read as ``annotation`` may hold a null."""
+    return annotation.startswith("Optional[")
+
+
 def strip_optional(annotation: str) -> str:
     """Return ``annotation`` without the ``Optional`` around it."""
     if annotation.startswith("Optional[") and annotation.endswith("]"):

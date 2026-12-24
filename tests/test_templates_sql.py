@@ -412,7 +412,7 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
         (["public", "orgs", "title"], "public_orgs_title"),
     ]
     from_parts = ["public", "users"]
-    joins = [(["public", "orgs"], [[(["public", "users", "org_id"], ["public", "orgs", "id"])]])]
+    joins = [(["public", "orgs"], [([(["public", "users", "org_id"], ["public", "orgs", "id"])], [])])]
 
     rows = await select_joined_tmpl(
         select_items,
@@ -431,22 +431,27 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
 
 
 @pytest.mark.parametrize(
-    ("keys", "on"),
+    ("joined", "keys", "on"),
     [
+        # A key that holds in every row.
         (
+            "alert",
             [
-                [(["app", "alert", "account_id"], ["app", "account", "id"])],
-                [(["app", "alert", "event_id"], ["app", "event", "id"])],
+                ([(["app", "alert", "account_id"], ["app", "account", "id"])], []),
+                ([(["app", "alert", "event_id"], ["app", "event", "id"])], [["app", "event", "id"]]),
             ],
-            '("app"."alert"."account_id" = "app"."account"."id" OR "app"."alert"."event_id" = "app"."event"."id") '
-            'AND ("app"."alert"."account_id" = "app"."account"."id" OR "app"."account"."id" IS NULL) '
+            '"app"."alert"."account_id" = "app"."account"."id" '
             'AND ("app"."alert"."event_id" = "app"."event"."id" OR "app"."event"."id" IS NULL)',
         ),
-        # The table before it may be the one that holds the key, and a key may have several columns.
+        # Keys on different columns of the table; the table before it may be the one that holds the key.
         (
+            "alert",
             [
-                [(["app", "event", "alert_id"], ["app", "alert", "id"])],
-                [(["app", "alert", "x"], ["app", "pair", "x"]), (["app", "alert", "y"], ["app", "pair", "y"])],
+                ([(["app", "event", "alert_id"], ["app", "alert", "id"])], [["app", "event", "alert_id"]]),
+                (
+                    [(["app", "alert", "x"], ["app", "pair", "x"]), (["app", "alert", "y"], ["app", "pair", "y"])],
+                    [["app", "pair", "x"], ["app", "pair", "y"]],
+                ),
             ],
             '("app"."event"."alert_id" = "app"."alert"."id" '
             'OR ("app"."alert"."x" = "app"."pair"."x" AND "app"."alert"."y" = "app"."pair"."y")) '
@@ -454,20 +459,51 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
             'AND (("app"."alert"."x" = "app"."pair"."x" AND "app"."alert"."y" = "app"."pair"."y") '
             'OR ("app"."pair"."x" IS NULL OR "app"."pair"."y" IS NULL))',
         ),
+        # Keys that all name the same column of the table.
+        (
+            "account",
+            [
+                ([(["app", "event", "account_id"], ["app", "account", "id"])], [["app", "event", "account_id"]]),
+                ([(["app", "alert", "account_id"], ["app", "account", "id"])], [["app", "alert", "account_id"]]),
+            ],
+            'CASE WHEN "app"."event"."account_id" IS NOT NULL THEN "app"."event"."account_id" '
+            'WHEN "app"."alert"."account_id" IS NOT NULL THEN "app"."alert"."account_id" END = "app"."account"."id" '
+            'AND ("app"."event"."account_id" = "app"."account"."id" OR "app"."event"."account_id" IS NULL) '
+            'AND ("app"."alert"."account_id" = "app"."account"."id" OR "app"."alert"."account_id" IS NULL)',
+        ),
+        # Keys that all name the same two columns of the table.
+        (
+            "p",
+            [
+                (
+                    [(["app", name, "px"], ["app", "p", "x"]), (["app", name, "py"], ["app", "p", "y"])],
+                    [["app", name, "px"], ["app", name, "py"]],
+                )
+                for name in ("e", "f")
+            ],
+            'CASE WHEN "app"."e"."px" IS NOT NULL AND "app"."e"."py" IS NOT NULL THEN "app"."e"."px" '
+            'WHEN "app"."f"."px" IS NOT NULL AND "app"."f"."py" IS NOT NULL THEN "app"."f"."px" END = "app"."p"."x" '
+            'AND CASE WHEN "app"."e"."px" IS NOT NULL AND "app"."e"."py" IS NOT NULL THEN "app"."e"."py" '
+            'WHEN "app"."f"."px" IS NOT NULL AND "app"."f"."py" IS NOT NULL THEN "app"."f"."py" END = "app"."p"."y" '
+            'AND (("app"."e"."px" = "app"."p"."x" AND "app"."e"."py" = "app"."p"."y") '
+            'OR ("app"."e"."px" IS NULL OR "app"."e"."py" IS NULL)) '
+            'AND (("app"."f"."px" = "app"."p"."x" AND "app"."f"."py" = "app"."p"."y") '
+            'OR ("app"."f"."px" IS NULL OR "app"."f"."py" IS NULL))',
+        ),
     ],
 )
-async def test_select_joined_exact_sql_of_a_table_with_several_keys(capture, keys, on):
+async def test_select_joined_exact_sql_of_a_table_with_several_keys(capture, joined, keys, on):
     from tai42_mcp_dynamic_postgres.gen.templates.select_joined import select_joined_tmpl
 
     cap = capture()
     await select_joined_tmpl(
-        [(["app", "alert", "id"], "app_alert_id")],
-        {"app_alert_id": ColumnValue(int)},
-        ["app", "account"],
-        [(["app", "alert"], keys)],
+        [(["app", joined, "id"], "joined_id")],
+        {"joined_id": ColumnValue(int)},
+        ["app", "first"],
+        [(["app", joined], keys)],
         *row_arguments(),
     )
-    assert rendered(cap).split(" ON ") == ['SELECT "app"."alert"."id" FROM "app"."account" LEFT JOIN "app"."alert"', on]
+    assert rendered(cap).split(" ON ")[1] == on
 
 
 async def test_select_joined_empty_projection_raises(capture):

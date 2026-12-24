@@ -310,7 +310,8 @@ def test_join_embeds_structured_condition_not_raw_sql():
     code = generated(SelectJoinedGen([["public.users", "public.orgs"]]))
     # No raw f-string JOIN SQL; the identifier parts are embedded as data.
     assert "LEFT JOIN public.orgs ON" not in code
-    assert_joins(code, (["public", "orgs"], [[(["public", "users", "org_id"], ["public", "orgs", "id"])]]))
+    org_id = ["public", "users", "org_id"]
+    assert_joins(code, (["public", "orgs"], [([(org_id, ["public", "orgs", "id"])], [org_id])]))
 
 
 def test_composite_foreign_key_join():
@@ -321,7 +322,7 @@ def test_composite_foreign_key_join():
     fks = [("public.a", ["k1", "k2"], "public.b", ["k1", "k2"])]
     code = generated(SelectJoinedGen([["public.a", "public.b"]]), tables=tables, fks=fks)
     pairs = [(["public", "a", key], ["public", "b", key]) for key in ("k1", "k2")]
-    assert_joins(code, (["public", "b"], [pairs]))
+    assert_joins(code, (["public", "b"], [(pairs, [])]))
 
 
 def test_a_join_says_its_key_and_the_start_warns_of_another_one(caplog):
@@ -356,29 +357,45 @@ def test_join_reverse_fk_direction():
         table("public.orgs", [col("id", "int", has_default=True), col("owner_id", "Optional[int]")], pk=["id"]),
     )
     code = generated(SelectJoinedGen([["public.users", "public.orgs"]]), tables=tables, fks=fks)
-    assert_joins(code, (["public", "orgs"], [[(["public", "orgs", "owner_id"], ["public", "users", "id"])]]))
+    assert_joins(code, (["public", "orgs"], [([(["public", "orgs", "owner_id"], ["public", "users", "id"])], [])]))
 
 
-def three_joined(*fks):
-    """Return the code of the join of ``public.a``, ``b`` and ``c`` over the keys ``fks``."""
+def three_joined(*fks, order="abc"):
+    """Return the code of the join of ``public.a``, ``b`` and ``c``, in ``order``, over the keys ``fks``."""
     tables = schema(
         table("public.a", [col("id", "int")], pk=["id"]),
         table("public.b", [col("id", "int"), col("a_id", "Optional[int]")], pk=["id"]),
         table("public.c", [col("id", "int"), col("a_id", "Optional[int]"), col("b_id", "Optional[int]")], pk=["id"]),
     )
-    return generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=list(fks))
+    return generated(SelectJoinedGen([[f"public.{name}" for name in order]]), tables=tables, fks=list(fks))
 
 
 B_TO_A = ("public.b", ["a_id"], "public.a", ["id"])
 C_TO_A = ("public.c", ["a_id"], "public.a", ["id"])
 C_TO_B = ("public.c", ["b_id"], "public.b", ["id"])
+B_ON_A = [(["public", "b", "a_id"], ["public", "a", "id"])]
+C_ON_A = [(["public", "c", "a_id"], ["public", "a", "id"])]
+C_ON_B = [(["public", "c", "b_id"], ["public", "b", "id"])]
 
 
 def test_join_three_tables():
     assert_joins(
         three_joined(B_TO_A, C_TO_B),
-        (["public", "b"], [[(["public", "b", "a_id"], ["public", "a", "id"])]]),
-        (["public", "c"], [[(["public", "c", "b_id"], ["public", "b", "id"])]]),
+        (["public", "b"], [(B_ON_A, [])]),
+        (["public", "c"], [(C_ON_B, [["public", "b", "id"]])]),
+    )
+
+
+def test_a_joined_table_has_its_key_with_every_table_before_it_and_the_columns_that_may_be_null():
+    assert_joins(
+        three_joined(B_TO_A, C_TO_A, C_TO_B),
+        (["public", "b"], [(B_ON_A, [])]),
+        (["public", "c"], [(C_ON_A, []), (C_ON_B, [["public", "b", "id"]])]),
+    )
+    assert_joins(
+        three_joined(B_TO_A, C_TO_A, C_TO_B, order="bca"),
+        (["public", "c"], [(C_ON_B, [])]),
+        (["public", "a"], [(B_ON_A, [["public", "b", "a_id"]]), (C_ON_A, [["public", "c", "a_id"]])]),
     )
 
 

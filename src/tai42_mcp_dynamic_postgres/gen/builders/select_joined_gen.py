@@ -3,9 +3,9 @@
 import logging
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk, column_values_source
+from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk, column_values_source, may_hold_null
 from tai42_mcp_dynamic_postgres.gen.builders.select_text import SELECT_SIGNATURE, select_imports
-from tai42_mcp_dynamic_postgres.gen.joins import JoinKey, JoinStep, SelectItem
+from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinKey, JoinStep, SelectItem
 from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
 
@@ -44,9 +44,9 @@ _TOOL_TEMPLATE = (
 )
 
 
-def _described(key: JoinKey) -> str:
+def _described(predicates: List[JoinCondition]) -> str:
     """Return a join predicate as text."""
-    return " and ".join(f"{'.'.join(left)} = {'.'.join(right)}" for left, right in key)
+    return " and ".join(f"{'.'.join(left)} = {'.'.join(right)}" for left, right in predicates)
 
 
 class SelectJoinedGen(BaseGen):
@@ -85,7 +85,7 @@ class SelectJoinedGen(BaseGen):
         table_names = "_".join(tables[g].name for g in group)
         return f"{schema_name}_{table_names}"
 
-    def join_conditions(self, table_a: str, table_b: str, fks: List[ForeignKey]) -> List[JoinKey]:
+    def join_conditions(self, table_a: str, table_b: str, fks: List[ForeignKey]) -> List[List[JoinCondition]]:
         """Return the join predicate of each foreign key between two tables, in either direction."""
         return [
             [([*table.split("."), col], [*ref_table.split("."), ref]) for col, ref in zip(cols, ref_cols, strict=True)]
@@ -93,12 +93,17 @@ class SelectJoinedGen(BaseGen):
             if (table, ref_table) in ((table_a, table_b), (table_b, table_a))
         ]
 
-    def _build_join_steps(self, group: List[str], fks: List[ForeignKey]) -> List[JoinStep]:
+    def _build_join_steps(
+        self, group: List[str], tables: Dict[str, TableInfo], fks: List[ForeignKey]
+    ) -> List[JoinStep]:
         """Order the joins, binding each table to every previously-joined one a foreign key relates it to.
 
-        Of several keys between two tables the first by constraint name is used;
-        the others are named in a warning.
+        Names the columns of a key the earlier table may hold null in a row. Of
+        several keys between two tables the first by constraint name is used; the
+        others are named in a warning.
         """
+        first = group[0]
+        never_null = [[*first.split("."), c.name] for c in tables[first].readable if not may_hold_null(c.python_type)]
         joins: List[JoinStep] = []
         for position, t in enumerate(group[1:], start=1):
             joined = group[:position]
@@ -118,7 +123,12 @@ class SelectJoinedGen(BaseGen):
                         _described(used),
                         "; ".join(_described(other) for other in others),
                     )
-            joins.append((t.split("."), [found[0] for found in related]))
+            table_parts = t.split(".")
+            keys: List[JoinKey] = []
+            for predicates, *_ in related:
+                earlier = [right if left[:-1] == table_parts else left for left, right in predicates]
+                keys.append((predicates, [column for column in earlier if column not in never_null]))
+            joins.append((table_parts, keys))
         return joins
 
     def _collect_join_columns(
@@ -147,7 +157,7 @@ class SelectJoinedGen(BaseGen):
                 aliases.add(alias)
                 select_items.append(([*parts, col.name], alias))
                 typ = col.python_type
-                if t != base_table and not typ.startswith("Optional["):
+                if t != base_table and not may_hold_null(typ):
                     typ = f"Optional[{typ}]"
                 columns.append((alias, col._replace(python_type=typ)))
         return select_items, columns
@@ -160,7 +170,7 @@ class SelectJoinedGen(BaseGen):
             raise ValueError("Join group must have at least two tables.")
 
         joined_group = self.joined_group_name(group, tables)
-        joins = self._build_join_steps(group, fks)
+        joins = self._build_join_steps(group, tables, fks)
         select_items, columns = self._collect_join_columns(group, tables)
 
         # All projected columns ignored -> empty SELECT and empty Row model, so the
@@ -177,7 +187,7 @@ class SelectJoinedGen(BaseGen):
             func_name=self.func_name(joined_group),
             model_name=model_name,
             tables_str=", ".join(group),
-            conditions_str=", ".join(_described(key) for _, keys in joins for key in keys),
+            conditions_str=", ".join(_described(predicates) for _, keys in joins for predicates, _ in keys),
             select_items=repr(select_items),
             columns=column_values_source(columns),
             from_parts=repr(from_parts),

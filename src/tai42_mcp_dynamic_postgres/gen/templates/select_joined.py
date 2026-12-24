@@ -1,44 +1,81 @@
 """Runtime helper backing the generated ``select_joined`` tools."""
 
-from typing import Any, List
+from typing import Any, Dict, List
 
 from psycopg import sql
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues
 from tai42_mcp_dynamic_postgres.gen.filters.builder import resolver_from_select_items
-from tai42_mcp_dynamic_postgres.gen.joins import JoinKey, JoinStep, SelectItem
+from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinKey, JoinStep, SelectItem
 from tai42_mcp_dynamic_postgres.gen.templates.select_runner import RowArguments, run_select
 
+_AND = sql.SQL(" AND ")
+_OR = sql.SQL(" OR ")
 
-def _key_sql(key: JoinKey) -> sql.Composed:
+
+def _key_sql(predicates: List[JoinCondition]) -> sql.Composed:
     """Return the predicate of one foreign key."""
-    return sql.SQL(" AND ").join(
-        sql.SQL("{} = {}").format(sql.Identifier(*left), sql.Identifier(*right)) for left, right in key
+    return _AND.join(
+        sql.SQL("{} = {}").format(sql.Identifier(*left), sql.Identifier(*right)) for left, right in predicates
     )
 
 
-def _absent_sql(table_parts: List[str], key: JoinKey) -> sql.Composed:
-    """Return the predicate that a column of ``key`` is null in the table joined before that of ``table_parts``."""
-    earlier = [right if left[:-1] == table_parts else left for left, right in key]
-    return sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(*column)) for column in earlier)
+def _held_sql(predicates: List[JoinCondition]) -> sql.Composed:
+    """Return the predicate of one foreign key as an operand of ``OR``."""
+    return sql.SQL("({})" if len(predicates) > 1 else "{}").format(_key_sql(predicates))
+
+
+def _absent_sql(nullable: List[List[str]]) -> sql.Composed:
+    """Return the test that a column of ``nullable`` is null, as an operand of ``OR``."""
+    tests = _OR.join(sql.SQL("{} IS NULL").format(sql.Identifier(*column)) for column in nullable)
+    return sql.SQL("({})" if len(nullable) > 1 else "{}").format(tests)
+
+
+def _earlier_by_own(table_parts: List[str], predicates: List[JoinCondition]) -> Dict[str, List[str]]:
+    """Return the earlier table's column of each predicate, by the name of the joined table's own."""
+    sides = ((left, right) if left[:-1] == table_parts else (right, left) for left, right in predicates)
+    return {own[-1]: earlier for own, earlier in sides}
+
+
+def _one_holds(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
+    """Return the clause that at least one of ``keys`` holds, given that none fails."""
+    for predicates, nullable in keys:
+        if not nullable:
+            return _key_sql(predicates)
+    earlier = [_earlier_by_own(table_parts, predicates) for predicates, _ in keys]
+    if any(columns.keys() != earlier[0].keys() for columns in earlier):
+        return sql.SQL("({})").format(_OR.join(_held_sql(predicates) for predicates, _ in keys))
+    present = [
+        _AND.join(sql.SQL("{} IS NOT NULL").format(sql.Identifier(*column)) for column in nullable)
+        for _, nullable in keys
+    ]
+    equalities: List[sql.Composable] = []
+    for own in earlier[0]:
+        whens = sql.SQL(" ").join(
+            sql.SQL("WHEN {} THEN {}").format(test, sql.Identifier(*columns[own]))
+            for test, columns in zip(present, earlier, strict=True)
+        )
+        equalities.append(sql.SQL("CASE {} END = {}").format(whens, sql.Identifier(*table_parts, own)))
+    return _AND.join(equalities)
 
 
 def _joined_on(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
-    """Return what the table is joined on: with one key, the key.
+    """Return what the table is joined on: a row joins where one key holds and none fails.
 
-    With several, a row joins where one holds and none fails, a key to an earlier table whose columns of it are
-    null there neither holding nor failing.
+    A key whose columns in the earlier table are null there neither holds nor fails. PostgreSQL hashes a join only
+    on a plain equality between its two sides, so "one holds" is written as such an equality where the keys allow
+    one: a key that holds in every row (one to a table that always has a row and a value there, or the only key)
+    says it alone; keys that all name the same columns of the table say it as those columns = the first present
+    key's value; otherwise it is the keys' disjunction, joined by nested loop.
     """
     if len(keys) == 1:
-        return _key_sql(keys[0])
-    held: List[sql.Composable] = []
-    absent: List[sql.Composable] = []
-    for key in keys:
-        several = sql.SQL("({})" if len(key) > 1 else "{}")
-        held.append(several.format(_key_sql(key)))
-        absent.append(several.format(_absent_sql(table_parts, key)))
-    not_failed = [sql.SQL("({} OR {})").format(*pair) for pair in zip(held, absent, strict=True)]
-    return sql.SQL(" AND ").join([sql.SQL("({})").format(sql.SQL(" OR ").join(held)), *not_failed])
+        return _key_sql(keys[0][0])
+    none_fails = [
+        sql.SQL("({} OR {})").format(_held_sql(predicates), _absent_sql(nullable))
+        for predicates, nullable in keys
+        if nullable
+    ]
+    return _AND.join([_one_holds(table_parts, keys), *none_fails])
 
 
 async def select_joined_tmpl(

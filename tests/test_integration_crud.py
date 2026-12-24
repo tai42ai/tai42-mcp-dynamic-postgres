@@ -393,7 +393,7 @@ async def test_select_joined_runtime(db):
         (["public", "books", "title"], "public_books_title"),
     ]
     from_parts = ["public", "authors"]
-    joins = [(["public", "books"], [[(["public", "authors", "id"], ["public", "books", "author_id"])]])]
+    joins = [(["public", "books"], [([(["public", "authors", "id"], ["public", "books", "author_id"])], [])])]
 
     rows = await select_joined_tmpl(
         select_items,
@@ -509,8 +509,8 @@ async def test_a_joined_table_is_joined_on_its_key_with_every_table_before_it():
         "CREATE TABLE app.alert (id int PRIMARY KEY, account_id int REFERENCES app.account,"
         " event_id int REFERENCES app.event)",
         "INSERT INTO app.account VALUES (1), (2), (3)",
-        "INSERT INTO app.event VALUES (10, 1), (11, 1), (30, 3)",
-        "INSERT INTO app.alert VALUES (100, 1, 10), (101, 1, 11), (102, 2, NULL)",
+        "INSERT INTO app.event VALUES (10, 1), (11, 1), (30, 3), (40, NULL)",
+        "INSERT INTO app.alert VALUES (100, 1, 10), (101, 1, 11), (102, 2, NULL), (103, 3, 40)",
     )
     tables = {name: f"app.{name}" for name in ("account", "event", "alert")}
     # A row whose event or alert is not there keeps what its other tables hold.
@@ -523,7 +523,7 @@ async def test_a_joined_table_is_joined_on_its_key_with_every_table_before_it():
         (
             ["event", "alert", "account"],
             "app.event.account_id = app.account.id, app.alert.account_id = app.account.id",
-            [(10, 100, 1), (11, 101, 1), (30, None, 3)],
+            [(10, 100, 1), (11, 101, 1), (30, None, 3), (40, 103, 3)],
         ),
     ):
         async with served(select_joined=[[tables[name] for name in names]]) as call:
