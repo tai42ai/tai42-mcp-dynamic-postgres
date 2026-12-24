@@ -1058,9 +1058,6 @@ wheels = [
 binary = [
     { name = "psycopg-binary", marker = "implementation_name != 'pypy'" },
 ]
-pool = [
-    { name = "psycopg-pool" },
-]
 
 [[package]]
 name = "psycopg-binary"
@@ -1662,10 +1659,10 @@ source = { editable = "." }
 dependencies = [
     { name = "click" },
     { name = "fastmcp" },
-    { name = "psycopg", extra = ["binary", "pool"] },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg-pool" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "python-dotenv" },
 ]
 
 [package.optional-dependencies]
@@ -1688,18 +1685,18 @@ test-integration = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.2.1" },
-    { name = "fastmcp", specifier = ">=3" },
+    { name = "fastmcp", specifier = ">=3.0.1" },
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.18" },
     { name = "jscpd", marker = "extra == 'dev'", specifier = ">=5.4.4" },
-    { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2.9" },
-    { name = "pydantic", specifier = ">=2.12" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2.9" },
+    { name = "psycopg-pool", specifier = ">=3.2" },
+    { name = "pydantic", specifier = ">=2.14" },
     { name = "pydantic-settings", specifier = ">=2.10.1" },
-    { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.390" },
+    { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.407" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
-    { name = "python-dotenv", specifier = ">=1.1.1" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.12" },
     { name = "tai42-contract", marker = "extra == 'dev'", specifier = ">=40.0,<41" },
     { name = "tai42-kit", marker = "extra == 'dev'", specifier = ">=37.0,<38" },
     { name = "testcontainers", extras = ["postgres"], marker = "extra == 'test-integration'", specifier = ">=4.0" },

@@ -33,26 +33,29 @@ as quoted `psycopg.sql.Identifier` values; values are always bound parameters.
 - `gen/templates/` — the SQL statement templates the builders render.
 - `gen/filters/`, `gen/order/` — the `WhereFilter` and ordering models plus their
   allowlist-checked SQL builders.
-- `gen/vector.py`, `gen/loader.py` — pgvector search support and tool loading.
+- `gen/vector.py`, `gen/column_values.py` — pgvector search support, and how a column's value is
+  checked as the column's type and bound.
+- `gen/joins.py` — the shape in which a generated joined select hands its columns and joins to its template.
+- `gen/loader.py`, `gen/folder.py` — tool loading and the folder of a start's generated files.
 - `src/tai42_mcp_dynamic_postgres/docs/` — the in-package plugin docs shipped in
   the wheel.
-- `tests/` — unit tests plus the `integration`-marked CRUD suite.
+- `tests/` — unit tests, and the `integration`-marked tests against a real PostgreSQL.
 
 ## Naming
 
 PyPI is a flat namespace with no owner in the path, so distributions carry the
-`tai42-` prefix. GitHub repositories keep their `tai-` names, because the
-`tai42ai` organisation already namespaces them. Import packages follow the
-distribution.
+`tai42-` prefix. A GitHub repository needs none, because the `tai42ai`
+organisation already namespaces it: some are named `tai-<name>`, others, like this
+one, carry the distribution's name. Import packages follow the distribution.
 
 | Surface | Form |
 | --- | --- |
 | Distribution — PyPI, `pip install`, dependency pins | `tai42-<name>` |
 | Import package | `tai42_<name>` |
-| GitHub repository | `tai-<name>` |
+| GitHub repository | `tai-<name>` or `tai42-<name>` |
 
-So a dependency is declared as `tai42-<name>` while its repository is named
-`tai-<name>`, and both spellings are correct in their own context.
+So a dependency is always declared as `tai42-<name>`, whatever its repository is
+named.
 
 Some surfaces are deliberately neither, and must not be renamed: the `tai` CLI
 command (`tai42` is an alias), the Prometheus metric namespace (`tai_tool_*`),
@@ -71,7 +74,7 @@ uv run --no-sync ruff format --check .
 uv run --no-sync pyright
 uv run --no-sync pytest --cov --cov-report=term-missing                 # unit tests
 bash scripts/whole_repo_checks.sh       # duplicates, import layers, guarded doors, dead code
-uv run --no-sync pytest -m integration  # CRUD tests against real Postgres (needs Docker)
+uv run --no-sync pytest -m integration  # tests against a real PostgreSQL (needs Docker)
 ```
 
 `scripts/whole_repo_checks.sh` fails on anything new it finds; `scripts/baselines/`

@@ -13,13 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Classify the push/PR as a version-only bump (a release-please train branch, or
-  # a diff that only touches CHANGELOG.md, .release-please-manifest.json, and the
-  # version fields of package manifests). The heavy Docker/testcontainers
-  # integration lane gates on this output so a release train and the version-bump
-  # merge to main do not spin containers for a change that alters no shipped code.
-  # Fail-safe: any case it cannot classify leaves version_only=false, so the heavy
-  # lane runs.
+  # Whether the push/PR only raises the version of a release: such a change alters no
+  # shipped code, so the heavy Docker/testcontainers integration lane is not run for
+  # it. Any change the script cannot tell is not version-only, and the lane runs.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -30,63 +26,17 @@ jobs:
           fetch-depth: 0
       - id: classify
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-
-          emit() { echo "version_only=$1" >> "$GITHUB_OUTPUT"; echo "version_only=$1"; }
-
-          # A release-please train branch only ever carries version + changelog bumps.
-          if [[ "${HEAD_REF}" == release-please--branches--* ]]; then
-            emit true; exit 0
-          fi
-
-          case "${EVENT_NAME}" in
-            pull_request) base="${PR_BASE_SHA}"; head="${PR_HEAD_SHA}" ;;
-            push) base="${PUSH_BEFORE}"; head="${GITHUB_SHA}" ;;
-            *) emit false; exit 0 ;;
-          esac
-
-          # No usable base (branch creation, force-push, first push) => run heavy.
-          if [[ -z "${base}" || "${base}" =~ ^0+$ ]]; then emit false; exit 0; fi
-          if ! git rev-parse -q --verify "${base}^{commit}" >/dev/null; then emit false; exit 0; fi
-
-          mapfile -t files < <(git diff --name-only "${base}" "${head}")
-          if [[ ${#files[@]} -eq 0 ]]; then emit false; exit 0; fi
-
-          version_only=true
-          for f in "${files[@]}"; do
-            [[ -z "${f}" ]] && continue
-            case "${f}" in
-              CHANGELOG.md|*/CHANGELOG.md|.release-please-manifest.json) continue ;;
-            esac
-            # Every added/removed content line in this file must be a version stamp.
-            while IFS= read -r line; do
-              content="${line:1}"
-              if printf '%s' "${content}" | grep -Eq '^[[:space:]]*version[[:space:]]*=[[:space:]]*"[^"]*"[[:space:]]*$'; then continue; fi
-              if printf '%s' "${content}" | grep -Eq '^[[:space:]]*(version|appVersion)[[:space:]]*:'; then continue; fi
-              if printf '%s' "${content}" | grep -Eq '^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"[^"]*",?[[:space:]]*$'; then continue; fi
-              case "${content}" in *x-release-please-version*) continue ;; esac
-              version_only=false; break
-            done < <(git diff --unified=0 "${base}" "${head}" -- "${f}" | grep -E '^[+-]' | grep -Ev '^(\+\+\+|---)' || true)
-            [[ "${version_only}" == false ]] && break
-          done
-
-          emit "${version_only}"
+          python3 scripts/version_only.py "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: "0.11.26"
-          enable-cache: true
-      - run: uv python install 3.13
+      - uses: ./.github/actions/uv-python
       - run: uv sync --locked --python 3.13 --extra dev
       - name: Ruff lint
         run: uv run ruff check .
@@ -105,11 +55,9 @@ jobs:
         python-version: ["3.13"]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: ./.github/actions/uv-python
         with:
-          version: "0.11.26"
-          enable-cache: true
-      - run: uv python install ${{ matrix.python-version }}
+          python-version: ${{ matrix.python-version }}
       - run: uv sync --locked --python ${{ matrix.python-version }} --extra dev
       - name: Unit tests
         run: uv run --python ${{ matrix.python-version }} pytest --cov --cov-report=term-missing
@@ -118,11 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: "0.11.26"
-          enable-cache: true
-      - run: uv python install 3.13
+      - uses: ./.github/actions/uv-python
       - run: uv sync --locked --python 3.13 --extra dev
       - name: Whole-repo checks
         run: bash scripts/whole_repo_checks.sh
@@ -138,30 +82,27 @@ jobs:
       # testcontainers pulls its images (the database, ryuk) through the daemon.
       - name: Pull Docker Hub images through the mirror
         uses: ./.github/actions/docker-hub-mirror
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: "0.11.26"
-          enable-cache: true
-      - run: uv python install 3.13
+      - uses: ./.github/actions/uv-python
       - run: uv sync --locked --python 3.13 --extra dev --extra test-integration
       - name: Integration tests (Docker / testcontainers)
         run: uv run pytest -m integration
 
-  # Stable required status for branch protection: always runs and stays green when
-  # integration-tests passed or was skipped for a version-only bump; it fails only
-  # when integration-tests failed or was cancelled.
+  # Stable required status for branch protection: always runs, and is green only when
+  # integration-tests passed, or was skipped because `changes` found a version-only bump.
   integration:
     needs: [changes, integration-tests]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Integration tests passed or were skipped
+      - name: Integration tests passed, or had nothing to test
         env:
+          CHANGES: ${{ needs.changes.result }}
+          VERSION_ONLY: ${{ needs.changes.outputs.version_only }}
           RESULT: ${{ needs.integration-tests.result }}
         run: |
           set -euo pipefail
-          echo "integration-tests result: ${RESULT}"
-          case "${RESULT}" in
-            success|skipped) ;;
-            *) echo "::error::integration-tests ${RESULT}"; exit 1 ;;
+          echo "changes: ${CHANGES}, version_only: ${VERSION_ONLY}, integration-tests: ${RESULT}"
+          case "${CHANGES} ${VERSION_ONLY} ${RESULT}" in
+            "success false success"|"success true skipped") ;;
+            *) echo "::error::the integration tests did not pass"; exit 1 ;;
           esac

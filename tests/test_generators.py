@@ -1,6 +1,8 @@
+import re
+
 import pytest
 
-from schema_builders import col, schema, table
+from schema_builders import col, schema, table, users_and_orgs
 from tai42_mcp_dynamic_postgres.gen.builders.delete_gen import DeleteGen
 from tai42_mcp_dynamic_postgres.gen.builders.insert_gen import InsertGen
 from tai42_mcp_dynamic_postgres.gen.builders.select_gen import SelectGen
@@ -59,7 +61,11 @@ def test_generated_tools_carry_postgres_tag(gen):
 def test_select_passes_full_column_allowlist():
     code = generated(SelectGen(ignore_columns=["id"]))
     # id excluded from returned model but still allowed for WHERE/ORDER BY.
-    assert "['id', 'name', 'org_id']" in code
+    assert (
+        "\nCOLUMNS_select_public_users = {'id': ColumnValue(int), 'name': ColumnValue(Optional[str]), "
+        "'org_id': ColumnValue(Optional[int])}\n"
+    ) in code
+    assert 'select_tmpl("public.users", COLUMNS_select_public_users, where' in code
 
 
 def test_select_projection_excludes_ignored_columns():
@@ -82,11 +88,7 @@ def test_select_all_columns_ignored_skips_tool():
 def test_select_joined_all_columns_ignored_skips_tool():
     # Every projected column ignored -> empty SELECT list and empty Row model;
     # skip the dead joined tool like the single-table select does.
-    tables = schema(
-        table("public.users", [col("id", "int", has_default=True), col("org_id", "Optional[int]")], pk=["id"]),
-        table("public.orgs", [col("id", "int", has_default=True)], pk=["id"]),
-    )
-    fks = [("public.users", ["org_id"], "public.orgs", ["id"])]
+    tables, fks = users_and_orgs()
     gen = SelectJoinedGen([["public.users", "public.orgs"]], ignore_columns=["id", "org_id"])
     assert gen.generate_join_tool(["public.users", "public.orgs"], tables, fks) is None
     code = generated(gen, tables=tables, fks=fks)
@@ -95,8 +97,8 @@ def test_select_joined_all_columns_ignored_skips_tool():
 
 def test_insert_threads_provided_fields():
     code = generated(InsertGen())
-    # model_fields_set is threaded so omitted -> DEFAULT and explicit null -> NULL.
-    assert "provided_fields = [row.model_fields_set for row in rows]" in code
+    # What each row gives is threaded so omitted -> DEFAULT and explicit null -> NULL.
+    assert "provided_fields = [given_values(row).keys() for row in rows]" in code
     assert "provided_fields=provided_fields" in code
 
 
@@ -122,8 +124,8 @@ def test_update_allow_unfiltered_flag():
 
 def test_insert_ignore_columns_excluded_from_model():
     code = generated(InsertGen(ignore_columns=["id"]))
-    model_section = code.split("class ", 1)[1]
-    assert "    id:" not in model_section
+    input_model = code.split("class InsertRow_", 1)[1].split("\n\n")[0]
+    assert "column_id:" not in input_model
 
 
 def test_insert_default_column_is_optional_in_model():
@@ -131,18 +133,18 @@ def test_insert_default_column_is_optional_in_model():
     tbl = schema(
         table(
             "public.t",
-            [col("id", "int", has_default=True), col("created_at", "datetime.datetime", has_default=True)],
+            [col("id", "int", has_default=True), col("created_at", "Timestamp", has_default=True)],
             pk=["id"],
         )
     )
     code = generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
-    assert "created_at: Optional[datetime.datetime] = None" in code
+    assert 'column_created_at: Optional[Timestamp] = Field(default=None, alias="created_at")' in code
 
 
 def test_single_column_insert_builds_a_tuple():
     tbl = schema(table("public.notes", [col("id", "int", has_default=True), col("body", "Optional[str]")], pk=["id"]))
     code = generated(InsertGen(ignore_columns=["id"]), tables=tbl, fks=[])
-    assert "(row.body,)" in code
+    assert "(row.column_body,)" in code
 
 
 def test_insert_all_columns_ignored_skips_tool():
@@ -160,33 +162,36 @@ def test_insert_pk_missing_from_columns_raises():
         generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
 
 
-def test_insert_returns_actual_pk_not_id():
+def test_insert_returns_the_actual_key_as_a_row_of_its_columns():
     tbl = schema(table("public.acct", [col("code", "str"), col("name", "Optional[str]")], pk=["code"]))
     code = generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
-    assert "pk_columns=['code']" in code
-    assert "-> List[str]:" in code
+    assert "class InsertedRow_public_acct(BaseModel):" in code
+    assert '    column_code: str = Field(alias="code")\n' in code
+    assert "key=InsertedRow_public_acct," in code
+    assert "-> List[InsertedRow_public_acct]:" in code
 
 
-def test_insert_composite_pk_returns_tuples():
-    tbl = schema(table("public.link", [col("a", "int"), col("b", "int")], pk=["a", "b"]))
+def test_insert_returns_a_composite_key_as_one_row():
+    tbl = schema(table("public.link", [col("a", "int"), col("b", "int"), col("c", "str")], pk=["b", "a"]))
     code = generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
-    assert "pk_columns=['a', 'b']" in code
-    assert "-> List[List[Any]]:" in code
+    assert '    column_b: int = Field(alias="b")\n    column_a: int = Field(alias="a")\n' in code
+    assert "-> List[InsertedRow_public_link]:" in code
 
 
 def test_insert_no_pk_returns_int():
     tbl = schema(table("public.log", [col("msg", "Optional[str]")], pk=[]))
     code = generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
-    assert "pk_columns=[]" in code
+    assert "key=None," in code
+    assert "InsertedRow" not in code
     assert "-> int:" in code
 
 
-def test_insert_marks_json_columns():
+def test_insert_gives_the_type_and_form_of_each_column_it_writes():
     tbl = schema(
-        table("public.doc", [col("id", "int", has_default=True), col("meta", "Optional[Any]", is_json=True)], pk=["id"])
+        table("public.doc", [col("id", "int", has_default=True), col("meta", "Optional[Any]", form="json")], pk=["id"])
     )
     code = generated(InsertGen(ignore_columns=["id"]), tables=tbl, fks=[])
-    assert "json_columns=['meta']" in code
+    assert "COLUMNS_insert_public_doc = {'meta': ColumnValue(Optional[Any], 'json')}\n" in code
 
 
 def test_update_all_columns_ignored_skips_tool():
@@ -197,12 +202,66 @@ def test_update_all_columns_ignored_skips_tool():
     assert "async def update_" not in code
 
 
-def test_update_marks_json_columns():
+def test_update_gives_the_columns_it_filters_by_and_those_it_writes():
     tbl = schema(
-        table("public.doc", [col("id", "int", has_default=True), col("meta", "Optional[Any]", is_json=True)], pk=["id"])
+        table("public.doc", [col("id", "int", has_default=True), col("meta", "Optional[Any]", form="json")], pk=["id"])
     )
     code = generated(UpdateGen(ignore_columns=["id"]), tables=tbl, fks=[])
-    assert "json_columns=['meta']" in code
+    meta = "'meta': ColumnValue(Optional[Any], 'json')"
+    assert (
+        f"COLUMNS_update_public_doc = {{'id': ColumnValue(int), {meta}}}\nWRITTEN_update_public_doc = {{{meta}}}\n"
+        in code
+    )
+
+
+@pytest.mark.parametrize(
+    ("ignore", "has_default", "offered"),
+    [(None, True, False), (None, False, True), (["id"], False, False), (["name"], True, True)],
+)
+def test_insert_leaves_out_an_id_the_database_fills_or_the_columns_it_is_told(ignore, has_default, offered):
+    tbl = schema(table("public.t", [col("id", "str", has_default=has_default), col("name", "str")], pk=["id"]))
+    code = generated(InsertGen(ignore), tables=tbl, fks=[])
+    input_model = code.split("class InsertRow_public_t(BaseModel):")[1].split("\n\n")[0]
+    assert ("column_id:" in input_model) is offered
+
+
+def test_each_verb_has_the_columns_the_role_may_use_with_it():
+    tbl = schema(
+        table(
+            "public.t",
+            [
+                col("id", "int", insertable=False, updatable=False),
+                col("name", "str", updatable=False),
+                col("state", "str", insertable=False),
+                col("secret", "str", readable=False),
+            ],
+        )
+    )
+    fields = {
+        gen.prefix: re.findall(r"column_(\w+):", generated(gen, tables=tbl, fks=[]))
+        for gen in (SelectGen(), InsertGen(), UpdateGen())
+    }
+    assert fields == {"select": ["id", "name", "state"], "insert": ["name", "secret"], "update": ["state", "secret"]}
+    # A filter reads the columns it names.
+    for gen in (SelectGen(), UpdateGen(), DeleteGen()):
+        columns = "{'id': ColumnValue(int), 'name': ColumnValue(str), 'state': ColumnValue(str)}"
+        assert f"COLUMNS_{gen.prefix}_public_t = {columns}\n" in generated(gen, tables=tbl, fks=[])
+
+
+@pytest.mark.parametrize(
+    ("columns", "may_delete", "tools"),
+    [
+        ([col("a", "int", insertable=False, updatable=False)], False, ["select"]),
+        ([col("a", "int", readable=False, updatable=False)], False, ["insert"]),
+        # Neither can say which rows it means.
+        ([col("a", "int", readable=False, insertable=False)], True, []),
+        ([col("a", "int", insertable=False, updatable=False)], True, ["select", "delete"]),
+    ],
+)
+def test_a_verb_the_role_may_not_use_has_no_tool(columns, may_delete, tools):
+    tbl = schema(table("public.t", columns, may_delete=may_delete))
+    gens = (SelectGen(), InsertGen(), UpdateGen(), DeleteGen())
+    assert [gen.prefix for gen in gens if "async def" in generated(gen, tables=tbl, fks=[])] == tools
 
 
 def test_views_get_no_write_tools_but_do_get_select():
@@ -247,6 +306,29 @@ def test_composite_foreign_key_join():
     assert "['public', 'b', 'k2']" in code
 
 
+def test_a_join_says_its_key_and_the_start_warns_of_another_one(caplog):
+    tables = schema(
+        table("public.o", [col("bill", "int"), col("ship", "int")]), table("public.a", [col("id", "int")], pk=["id"])
+    )
+    fks = [("public.o", ["bill"], "public.a", ["id"]), ("public.o", ["ship"], "public.a", ["id"])]
+    gen = SelectJoinedGen([["public.o", "public.a"]])
+    assert "Joined on: public.o.bill = public.a.id." in generated(gen, tables=tables, fks=fks)
+    (record,) = caplog.records
+    assert "public.o.ship = public.a.id" in record.getMessage()
+
+    caplog.clear()
+    generated(gen, tables=tables, fks=fks[:1])
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("group", [["o", "public.a"], ["public.a", "o"], ["public.a", "public.unread"]])
+def test_a_join_of_a_table_that_cannot_be_read_says_how_tables_are_named(group):
+    unread = table("public.unread", [col("id", "int", readable=False)])
+    tables = schema(table("public.a", [col("id", "int")]), unread)
+    with pytest.raises(ValueError, match="with their schema"):
+        SelectJoinedGen([group]).generate_tools(tables, [])
+
+
 def test_join_reverse_fk_direction():
     # FK declared as orgs -> users still joins when users is listed first.
     fks = [("public.orgs", ["owner_id"], "public.users", ["id"])]
@@ -273,7 +355,7 @@ def test_join_three_tables():
 
 
 def test_join_table_not_in_schema_raises():
-    with pytest.raises(ValueError, match="not found in schema"):
+    with pytest.raises(ValueError, match=r"ghost'.*public\.events"):
         SelectJoinedGen([["public.users", "public.ghost"]]).generate_tools(
             schema(USERS), [("public.users", ["org_id"], "public.ghost", ["id"])]
         )

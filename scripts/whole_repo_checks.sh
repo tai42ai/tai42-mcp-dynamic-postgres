@@ -24,7 +24,7 @@ check import-layers \
   "drop the import, or give a new module its layer; the layers are [tool.importlinter] in pyproject.toml" \
   lint-imports
 check guarded-doors \
-  "give each door the assertion lists the guard its test names; an edited handler's text is a new entry; to list it, or a handler that must stand: uv run pytest tests/test_every_door.py --update-baseline" \
+  "give each door the assertion lists the guard its test names; a handler that is right to go on is stated there with its reason, in GOES_ON_BY_DESIGN; to list one that waits for its fix: uv run pytest tests/test_every_door.py --update-baseline" \
   pytest -q tests/test_every_door.py
 check dead-code \
   "delete the unused code, or name what a framework reads in [tool.vulture] of pyproject.toml" \

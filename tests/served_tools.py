@@ -1,0 +1,51 @@
+"""Serves the tools generated from a real schema, for the integration tests."""
+
+from contextlib import asynccontextmanager
+from unittest.mock import patch
+
+from fastmcp import Client, FastMCP
+from psycopg import sql
+
+from tai42_mcp_dynamic_postgres.core import app
+from tai42_mcp_dynamic_postgres.database.connection import close_connection_pool, cursor
+from tai42_mcp_dynamic_postgres.gen import loader
+
+
+async def run_sql(*statements):
+    """Run ``statements`` as the connected role; the next connection finds the types they made."""
+    async with cursor() as cur:
+        for statement in statements:
+            await cur.execute(statement)
+    await close_connection_pool()
+
+
+@asynccontextmanager
+async def database_set(name, value):
+    """Have every new connection to the database start with the setting ``name`` at ``value``."""
+    await run_sql(f"ALTER DATABASE test SET {name} = '{value}'")
+    try:
+        yield
+    finally:
+        await run_sql(f"ALTER DATABASE test RESET {name}")
+
+
+async def stored(table="app.t"):
+    """Return the bytes PostgreSQL holds the one row of ``table`` in, whatever a session's settings."""
+    async with cursor() as cur:
+        await cur.execute(sql.SQL("SELECT record_send(t) FROM {} t").format(sql.Identifier(*table.split("."))))
+        return await cur.fetchone()
+
+
+@asynccontextmanager
+async def served(**choices):
+    """Start a server of its own with ``choices``; give a function that calls a tool and returns its answer."""
+    with patch.object(app, "mcp_app", FastMCP()), patch.object(loader, "_registered_tools", {}):
+        await loader.load_dynamic_tools(**choices)
+        async with Client(app.mcp_app) as client:
+
+            async def call(tool, **arguments):
+                answer = await client.call_tool(tool, arguments)
+                return answer.structured_content["result"]
+
+            call.tools = {tool.name: tool for tool in await client.list_tools()}
+            yield call

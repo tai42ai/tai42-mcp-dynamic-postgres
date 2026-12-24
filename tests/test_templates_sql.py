@@ -4,14 +4,32 @@ Execution is stubbed (fake pool/cursor), so these run without a database and
 assert the exact SQL and the exact ordered parameter list.
 """
 
-from typing import Any, ClassVar, Optional
+from typing import Any, Optional
 
 import pytest
 from psycopg.types.json import Json
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from row_arguments import row_arguments
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
+
+ID = {"id": ColumnValue(Optional[int])}
+NAME = {"name": ColumnValue(Optional[str])}
+QTY = {"qty": ColumnValue(Optional[int])}
+ITEMS = ID | NAME | QTY
+
+
+class ItemKey(BaseModel):
+    model_config = {"serialize_by_alias": True}
+    column_id: int = Field(alias="id")
+
+
+class LinkKey(BaseModel):
+    model_config = {"serialize_by_alias": True}
+    column_a: int = Field(alias="a")
+    column_b: int = Field(alias="b")
 
 
 class FakeCursor:
@@ -69,14 +87,12 @@ def capture(monkeypatch):
         def fake_cursor(*args, **kwargs):
             return cur
 
-        import tai42_mcp_dynamic_postgres.gen.templates.delete as delete_mod
         import tai42_mcp_dynamic_postgres.gen.templates.insert as insert_mod
         import tai42_mcp_dynamic_postgres.gen.templates.select_runner as select_runner_mod
-        import tai42_mcp_dynamic_postgres.gen.templates.update as update_mod
+        import tai42_mcp_dynamic_postgres.gen.templates.write_runner as write_runner_mod
 
         monkeypatch.setattr(insert_mod, "get_connection_pool", fake_pool)
-        monkeypatch.setattr(update_mod, "get_connection_pool", fake_pool)
-        monkeypatch.setattr(delete_mod, "get_connection_pool", fake_pool)
+        monkeypatch.setattr(write_runner_mod, "get_connection_pool", fake_pool)
         monkeypatch.setattr(select_runner_mod, "cursor", fake_cursor)
         return cap
 
@@ -94,10 +110,10 @@ async def test_insert_exact_sql_and_params(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,), (2,)])
-    result = await insert_tmpl("public.items", ["name", "qty"], [("a", 1), ("b", 2)], pk_columns=["id"])
+    result = await insert_tmpl("public.items", NAME | QTY, [("a", 1), ("b", 2)], key=ItemKey)
     assert rendered(cap) == ('INSERT INTO "public"."items" ("name", "qty") VALUES (%s, %s), (%s, %s)  RETURNING "id"')
-    assert cap["params"] == ["a", 1, "b", 2]
-    assert result == [1, 2]
+    assert cap["params"] == ["a", "1", "b", "2"]
+    assert [key.column_id for key in result] == [1, 2]
 
 
 async def test_insert_default_column_emits_default_keyword(capture):
@@ -107,10 +123,10 @@ async def test_insert_default_column_emits_default_keyword(capture):
     # id omitted (not in the provided set) with a DB default -> DEFAULT keyword.
     await insert_tmpl(
         "public.t",
-        ["id", "name"],
+        ID | NAME,
         [(None, "a")],
         default_columns=["id"],
-        pk_columns=["id"],
+        key=ItemKey,
         provided_fields=[{"name"}],
     )
     assert "(DEFAULT, %s)" in rendered(cap)
@@ -125,10 +141,10 @@ async def test_insert_explicit_null_overrides_default(capture):
     # even though id has a database default.
     await insert_tmpl(
         "public.t",
-        ["id", "name"],
+        ID | NAME,
         [(None, "a")],
         default_columns=["id"],
-        pk_columns=["id"],
+        key=ItemKey,
         provided_fields=[{"id", "name"}],
     )
     assert "DEFAULT" not in rendered(cap)
@@ -142,55 +158,66 @@ async def test_insert_provided_fields_none_binds_all(capture):
     cap = capture(rows=[(5,)])
     # Without provided_fields every listed column is treated as supplied, so a
     # default column is never emitted as DEFAULT.
-    await insert_tmpl("public.t", ["id", "name"], [(3, "a")], default_columns=["id"], pk_columns=["id"])
+    await insert_tmpl("public.t", ID | NAME, [(3, "a")], default_columns=["id"], key=ItemKey)
     assert "DEFAULT" not in rendered(cap)
-    assert cap["params"] == [3, "a"]
+    assert cap["params"] == ["3", "a"]
 
 
 async def test_insert_json_column_wrapped_array_not_wrapped(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.d", ["meta"], [({"k": 1},)], json_columns=["meta"], pk_columns=["id"])
+    await insert_tmpl("public.d", {"meta": ColumnValue(Any, "json")}, [({"k": 1},)], key=ItemKey)
     assert isinstance(cap["params"][0], Json)
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.d", ["tags"], [(["a", "b"],)], json_columns=[], pk_columns=["id"])
-    # Array value is passed natively; psycopg adapts it (never JSON-wrapped).
+    await insert_tmpl("public.d", {"tags": ColumnValue(list[str])}, [(["a", "b"],)], key=ItemKey)
+    # An array is a list, which psycopg adapts (never JSON-wrapped).
     assert cap["params"] == [["a", "b"]]
+
+
+async def test_insert_binds_a_null_of_a_json_column_as_sql_null_and_each_item_of_an_array_as_json(capture):
+    from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
+
+    cap = capture(rows=[(1,)])
+    columns = {"meta": ColumnValue(Any, "json"), "tags": ColumnValue(list[Any], "json_array")}
+    await insert_tmpl("public.d", columns, [(None, ["1", None])])
+    meta, (item, null) = cap["params"]
+    assert (meta, item.obj, null) == (None, "1", None)
 
 
 async def test_insert_no_pk_returns_rowcount(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rowcount=3)
-    result = await insert_tmpl("public.log", ["msg"], [("x",)], pk_columns=[])
+    result = await insert_tmpl("public.log", {"msg": ColumnValue(str)}, [("x",)], key=None)
     assert "RETURNING" not in rendered(cap)
     assert result == 3
 
 
-async def test_insert_composite_pk_returns_tuples(capture):
+async def test_insert_returns_a_composite_key_as_one_row(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1, 2)])
-    result = await insert_tmpl("public.link", ["a", "b"], [(1, 2)], pk_columns=["a", "b"])
+    result = await insert_tmpl("public.link", {"a": ColumnValue(int), "b": ColumnValue(int)}, [(1, 2)], key=LinkKey)
     assert 'RETURNING "a", "b"' in rendered(cap)
-    assert result == [[1, 2]]
+    assert [(key.column_a, key.column_b) for key in result] == [(1, 2)]
 
 
 async def test_insert_empty_values_short_circuits(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     capture()
-    assert await insert_tmpl("public.t", ["a"], [], pk_columns=["id"]) == []
-    assert await insert_tmpl("public.t", ["a"], [], pk_columns=[]) == 0
+    assert await insert_tmpl("public.t", ID, [], key=ItemKey) == []
+    assert await insert_tmpl("public.t", ID, [], key=None) == 0
 
 
 async def test_insert_rogue_column_key_is_quoted(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.t", ["ok", 'evil"; DROP TABLE x; --'], [(1, 2)], pk_columns=["id"])
+    columns = {"ok": ColumnValue(int), 'evil"; DROP TABLE x; --': ColumnValue(int)}
+    await insert_tmpl("public.t", columns, [(1, 2)], key=ItemKey)
     # The rogue name is emitted only as a quoted identifier (inner quote doubled).
     assert '"evil""; DROP TABLE x; --"' in rendered(cap)
 
@@ -209,12 +236,13 @@ async def test_update_exact_sql_and_params(capture):
     cap = capture(rowcount=1)
     n = await update_tmpl(
         "public.items",
-        ["id", "name", "qty"],
+        ITEMS,
+        NAME | QTY,
         _Upd(name="a", qty=9),
         where=WhereFilter.model_validate({"id": {"eq": 1}}),
     )
     assert rendered(cap) == 'UPDATE "public"."items" SET "name" = %s, "qty" = %s WHERE "id" = %s'
-    assert cap["params"] == ["a", 9, 1]
+    assert cap["params"] == ["a", "9", "1"]
     assert n == 1
 
 
@@ -223,7 +251,7 @@ async def test_update_empty_payload_raises(capture):
 
     capture()
     with pytest.raises(ValueError, match="No fields provided to update"):
-        await update_tmpl("public.items", ["id"], _Upd(), where=WhereFilter.model_validate({"id": {"eq": 1}}))
+        await update_tmpl("public.items", ID, NAME, _Upd(), where=WhereFilter.model_validate({"id": {"eq": 1}}))
 
 
 async def test_update_unfiltered_blocked(capture):
@@ -231,7 +259,7 @@ async def test_update_unfiltered_blocked(capture):
 
     capture()
     with pytest.raises(ValueError, match="without a WHERE filter"):
-        await update_tmpl("public.items", ["id", "name"], _Upd(name="a"))
+        await update_tmpl("public.items", ID | NAME, NAME, _Upd(name="a"))
 
 
 class _UpdJson(BaseModel):
@@ -244,10 +272,10 @@ async def test_update_json_column_wrapped(capture):
     cap = capture(rowcount=1)
     await update_tmpl(
         "public.d",
-        ["id", "meta"],
+        ID,
+        {"meta": ColumnValue(Any, "json")},
         _UpdJson(meta={"k": 1}),
         where=WhereFilter.model_validate({"id": {"eq": 1}}),
-        json_columns=["meta"],
     )
     assert isinstance(cap["params"][0], Json)
 
@@ -259,12 +287,13 @@ async def test_update_explicit_null_sets_null(capture):
     # name explicitly sent as None -> SET name = NULL (not dropped from the update).
     n = await update_tmpl(
         "public.items",
-        ["id", "name", "qty"],
+        ITEMS,
+        NAME | QTY,
         _Upd(name=None),
         where=WhereFilter.model_validate({"id": {"eq": 1}}),
     )
     assert rendered(cap) == 'UPDATE "public"."items" SET "name" = %s WHERE "id" = %s'
-    assert cap["params"] == [None, 1]
+    assert cap["params"] == [None, "1"]
     assert n == 1
 
 
@@ -275,26 +304,25 @@ async def test_update_omitted_field_not_updated(capture):
     # qty omitted -> only name is in the SET list; qty is left untouched.
     await update_tmpl(
         "public.items",
-        ["id", "name", "qty"],
+        ITEMS,
+        NAME | QTY,
         _Upd(name="a"),
         where=WhereFilter.model_validate({"id": {"eq": 1}}),
     )
     assert rendered(cap) == 'UPDATE "public"."items" SET "name" = %s WHERE "id" = %s'
-    assert cap["params"] == ["a", 1]
-
-
-class _Rogue:
-    model_fields_set: ClassVar[set] = {'evil"; DROP'}
-
-    def model_dump(self, *args, **kwargs):
-        return {'evil"; DROP': 1}
+    assert cap["params"] == ["a", "1"]
 
 
 async def test_update_rogue_field_key_is_quoted(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.update import update_tmpl
 
+    class Rogue(BaseModel):
+        column: int = Field(alias='evil"; DROP')
+
     cap = capture(rowcount=1)
-    await update_tmpl("public.t", ["c"], _Rogue(), where=WhereFilter.model_validate({"c": {"eq": 1}}))
+    written = {'evil"; DROP': ColumnValue(int)}
+    data = Rogue.model_validate({'evil"; DROP': 1})
+    await update_tmpl("public.t", ID, written, data, where=WhereFilter.model_validate({"id": {"eq": 1}}))
     assert '"evil""; DROP" = %s' in rendered(cap)
 
 
@@ -305,9 +333,9 @@ async def test_delete_exact_sql_and_params(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
 
     cap = capture(rowcount=2)
-    n = await delete_tmpl("public.items", ["id"], where=WhereFilter.model_validate({"id": {"eq": 1}}))
+    n = await delete_tmpl("public.items", ID, where=WhereFilter.model_validate({"id": {"eq": 1}}))
     assert rendered(cap) == 'DELETE FROM "public"."items" WHERE "id" = %s'
-    assert cap["params"] == [1]
+    assert cap["params"] == ["1"]
     assert n == 2
 
 
@@ -315,8 +343,8 @@ async def test_delete_unfiltered_blocked(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
 
     capture()
-    with pytest.raises(ValueError, match="without a WHERE filter"):
-        await delete_tmpl("public.items", ["id"])
+    with pytest.raises(ValueError, match=r"without a WHERE filter.*--allow-unfiltered"):
+        await delete_tmpl("public.items", ID)
 
 
 async def test_delete_supplied_empty_filter_raises(capture):
@@ -324,7 +352,7 @@ async def test_delete_supplied_empty_filter_raises(capture):
 
     capture()
     with pytest.raises(ValueError, match="empty"):
-        await delete_tmpl("public.items", ["id"], where=WhereFilter.model_validate({}))
+        await delete_tmpl("public.items", ID, where=WhereFilter.model_validate({}))
 
 
 # --- select -----------------------------------------------------------------
@@ -333,20 +361,22 @@ async def test_delete_supplied_empty_filter_raises(capture):
 async def test_select_exact_sql_with_offset_and_nulls(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.select import select_tmpl
 
-    cap = capture(rows=[{"id": 1}])
+    cap = capture(rows=[(1, "a")])
     rows = await select_tmpl(
         "public.items",
-        ["id", "name"],
-        where=WhereFilter.model_validate({"id": {"eq": 1}}),
-        order_by=[OrderByItem(field="name", direction="DESC", nulls="LAST")],
-        limit=10,
-        offset=5,
+        ID | NAME,
+        *row_arguments(
+            where=WhereFilter.model_validate({"id": {"eq": 1}}),
+            order_by=[OrderByItem(field="name", direction="DESC", nulls="LAST")],
+            limit=10,
+            offset=5,
+        ),
     )
     assert rendered(cap) == (
         'SELECT "id", "name" FROM "public"."items" WHERE "id" = %s ORDER BY "name" DESC NULLS LAST LIMIT %s OFFSET %s'
     )
-    assert cap["params"] == [1, 10, 5]
-    assert rows == [{"id": 1}]
+    assert cap["params"] == ["1", 10, 5]
+    assert rows == [{"id": 1, "name": "a"}]
 
 
 async def test_select_maps_rows_to_model(capture):
@@ -356,8 +386,8 @@ async def test_select_maps_rows_to_model(capture):
         id: int
         name: Optional[str] = None
 
-    cap = capture(rows=[{"id": 1, "name": "a"}])
-    rows = await select_tmpl("public.items", ["id", "name"], model=Row)
+    cap = capture(rows=[(1, "a")])
+    rows = await select_tmpl("public.items", ID | NAME, *row_arguments(model=Row))
     assert rows == [Row(id=1, name="a")]
     assert rendered(cap) == 'SELECT "id", "name" FROM "public"."items"'
 
@@ -365,13 +395,13 @@ async def test_select_maps_rows_to_model(capture):
 async def test_select_projects_only_exposed_columns(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.select import select_tmpl
 
-    cap = capture(rows=[{"id": 1}])
+    cap = capture(rows=[(1, "a")])
     # Full allowlist keeps "secret" filterable, but the projection omits it, so
     # the ignored column is never fetched from the database.
     await select_tmpl(
         "public.items",
-        ["id", "name", "secret"],
-        where=WhereFilter.model_validate({"secret": {"eq": "x"}}),
+        ID | NAME | {"secret": ColumnValue(str)},
+        *row_arguments(where=WhereFilter.model_validate({"secret": {"eq": "x"}})),
         select_columns=["id", "name"],
     )
     assert rendered(cap) == 'SELECT "id", "name" FROM "public"."items" WHERE "secret" = %s'
@@ -384,7 +414,7 @@ async def test_select_empty_projection_raises(capture):
 
     capture()
     with pytest.raises(ValueError, match="no columns to project"):
-        await select_tmpl("public.items", ["id"], select_columns=[])
+        await select_tmpl("public.items", ID, *row_arguments(), select_columns=[])
 
 
 async def test_select_supplied_empty_filter_raises(capture):
@@ -392,7 +422,7 @@ async def test_select_supplied_empty_filter_raises(capture):
 
     capture()
     with pytest.raises(ValueError, match="empty"):
-        await select_tmpl("public.items", ["id"], where=WhereFilter.model_validate({}))
+        await select_tmpl("public.items", ID, *row_arguments(where=WhereFilter.model_validate({})))
 
 
 # --- select_joined ----------------------------------------------------------
@@ -401,28 +431,28 @@ async def test_select_supplied_empty_filter_raises(capture):
 async def test_select_joined_exact_sql_from_identifier_parts(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.select_joined import select_joined_tmpl
 
-    cap = capture(rows=[{"public_users_id": 1}])
+    cap = capture(rows=[(1, "Acme")])
     select_items = [
         (["public", "users", "id"], "public_users_id"),
         (["public", "orgs", "title"], "public_orgs_title"),
     ]
     from_parts = ["public", "users"]
     joins = [(["public", "orgs"], [(["public", "users", "org_id"], ["public", "orgs", "id"])])]
-    column_map = {"public_users_id": "public.users.id", "public_orgs_title": "public.orgs.title"}
 
-    await select_joined_tmpl(
+    rows = await select_joined_tmpl(
         select_items,
+        {"public_users_id": ColumnValue(int), "public_orgs_title": ColumnValue(str)},
         from_parts,
         joins,
-        column_map,
-        where=WhereFilter.model_validate({"public_users_id": {"eq": 1}}),
+        *row_arguments(where=WhereFilter.model_validate({"public_users_id": {"eq": 1}})),
     )
     assert rendered(cap) == (
-        'SELECT "public"."users"."id" AS "public_users_id", "public"."orgs"."title" AS "public_orgs_title" '
+        'SELECT "public"."users"."id", "public"."orgs"."title" '
         'FROM "public"."users" LEFT JOIN "public"."orgs" ON "public"."users"."org_id" = "public"."orgs"."id" '
         'WHERE "public"."users"."id" = %s'
     )
-    assert cap["params"] == [1]
+    assert cap["params"] == ["1"]
+    assert rows == [{"public_users_id": 1, "public_orgs_title": "Acme"}]
 
 
 async def test_select_joined_empty_projection_raises(capture):
@@ -430,4 +460,4 @@ async def test_select_joined_empty_projection_raises(capture):
 
     capture()
     with pytest.raises(ValueError, match="no columns to project"):
-        await select_joined_tmpl([], ["public", "users"], [], {})
+        await select_joined_tmpl([], {}, ["public", "users"], [], *row_arguments())

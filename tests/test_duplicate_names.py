@@ -1,13 +1,13 @@
 """No public name of the package, and no key of its settings, has two modules that define it.
 
-A name is public when a module defines it at its top level without a leading underscore: a function, a class, a type
-alias or a constant. A setting key is an environment variable a settings class reads. A re-export defines nothing: an
-import, or an assignment whose whole value is the same name read straight off a module, ``Name = module.Name``. A module
-is what an ``import`` statement imports or a source file of the package; any other imported name is an object, and the
-same name read off it defines its name.
+A name is public when a module defines it without a leading underscore: a function, a class, a type alias or a constant,
+at the top level or inside an ``if``, a ``try`` or another statement there. A setting key is an environment variable a
+settings class reads. A re-export defines nothing: an import, or an assignment whose whole value is the same name read
+straight off a module, ``Name = module.Name``. A module is what an ``import`` statement imports or a source file of the
+package; any other imported name is an object, and the same name read off it defines its name.
 
-A name defined inside another statement, such as an ``if`` or a ``try``, or by an unpacking, is not read: the package
-has none. Tests and scripts are left out: their names are for their own file, but for a few shared helpers.
+The variable of a loop or of a ``with`` is not read: it names no definition. Tests and scripts are left out: their names
+are for their own file, but for a few shared helpers.
 
 An entry names one module that defines the name: the first repeat of a name is an entry for each of its two modules, a
 further copy is one more, and a copy removed takes its own entry away, or both when one definition is left.
@@ -26,12 +26,20 @@ from pydantic_settings import BaseSettings, EnvSettingsSource
 from baseline import BASELINES, compare, differences, write_baseline
 from package_source import PACKAGE, source_modules
 
-# Names each module defines for itself by convention.
-PER_MODULE_NAMES = frozenset({"logger"})
+DEFINITIONS = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+
+
+def top_level_statements(node):
+    """Yield each statement under ``node`` that stands outside every function and class."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.stmt):
+            yield child
+        if not isinstance(child, DEFINITIONS):
+            yield from top_level_statements(child)
 
 
 def assigned_names(node):
-    """Return the plain names ``node`` assigns."""
+    """Return the plain names ``node`` assigns, those of an unpacking too."""
     targets = []
     if isinstance(node, ast.Assign):
         targets = node.targets
@@ -39,7 +47,8 @@ def assigned_names(node):
         targets = [node.target]
     elif isinstance(node, ast.TypeAlias):
         targets = [node.name]
-    return [target.id for target in targets if isinstance(target, ast.Name)]
+    parts = [part for target in targets for part in ast.walk(target)]
+    return [part.id for part in parts if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)]
 
 
 def dotted_name(path):
@@ -49,9 +58,9 @@ def dotted_name(path):
 
 
 def imported_names(tree, package):
-    """Return each name the top-level imports of ``tree``, a module of ``package``, bind, with its dotted name."""
+    """Return each name the imports of ``tree``, a module of ``package``, bind outside a function, with its origin."""
     names = {}
-    for node in tree.body:
+    for node in top_level_statements(tree):
         if isinstance(node, ast.ImportFrom):
             source = resolve_name("." * node.level + (node.module or ""), package)
             names |= {alias.asname or alias.name: f"{source}.{alias.name}" for alias in node.names}
@@ -66,7 +75,7 @@ def imported_modules(tree):
     """Return the dotted name of each module the ``import`` statements of ``tree`` import, its parent packages too."""
     return {
         ".".join(parts[:end])
-        for node in tree.body
+        for node in top_level_statements(tree)
         if isinstance(node, ast.Import)
         for parts in (alias.name.split(".") for alias in node.names)
         for end in range(1, len(parts) + 1)
@@ -82,17 +91,17 @@ def re_exported_name(node, imported, modules):
 
 
 def public_names(tree, package, modules):
-    """Yield each public name ``tree``, a module of ``package``, defines at its top level, with its line.
+    """Yield each public name ``tree``, a module of ``package``, defines, with its line.
 
     ``modules`` holds the dotted names of the source files.
     """
     imported = imported_names(tree, package)
     modules = modules | imported_modules(tree)
-    for node in tree.body:
-        definition = isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+    for node in top_level_statements(tree):
+        definition = isinstance(node, DEFINITIONS)
         re_exported = re_exported_name(node, imported, modules)
         for name in [node.name] if definition else assigned_names(node):
-            if name != re_exported and not name.startswith("_") and name not in PER_MODULE_NAMES:
+            if name != re_exported and not name.startswith("_"):
                 yield name, node.lineno
 
 
@@ -119,7 +128,11 @@ def name_owners(modules):
     files = {dotted_name(path) for path in modules}
     for path, tree in modules.items():
         package = dotted_name(PurePosixPath(path).with_name("__init__.py"))
-        for name, line in public_names(tree, package, files):
+        try:
+            names = list(public_names(tree, package, files))
+        except ImportError as error:
+            raise ImportError(f"{path}: {error}") from error
+        for name, line in names:
             owners[f"name {name}"][path].append(line)
     return owners
 
@@ -155,7 +168,33 @@ def test_a_definition_at_the_top_level_is_a_public_name(source):
     assert names_of(source) == [("x", 1)]
 
 
-@pytest.mark.parametrize("source", ["from one import x", "_x = 1", "logger = 1", "def _y():\n    x = 1"])
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [
+        ("if posix:\n    x = 1", 2),
+        ("if posix: ...\nelse:\n    def x(): ...", 3),
+        ("try:\n    class x: ...\nexcept ImportError: ...", 2),
+        ("try: ...\nexcept ImportError:\n    x = None", 3),
+        ("with opened:\n    x = 1", 2),
+        ("match posix:\n    case True:\n        x = 1", 3),
+        ("x, _y = 1, 2", 1),
+        ("[_y, *x] = 1, 2", 1),
+    ],
+)
+def test_a_name_defined_inside_a_statement_or_by_an_unpacking_is_a_public_name(source, line):
+    assert names_of(source) == [("x", line)]
+
+
+def test_a_re_export_by_assignment_defines_nothing_where_its_import_stands_inside_a_statement():
+    assert names_of("try:\n    from package import one\n    Thing = one.Thing\nexcept ImportError: ...") == []
+
+
+def test_an_import_above_the_top_package_is_an_error_that_names_its_module():
+    with pytest.raises(ImportError, match=r"gen/one\.py"):
+        name_owners({"gen/one.py": ast.parse("from .... import x")})
+
+
+@pytest.mark.parametrize("source", ["from one import x", "_x = 1", "def _y():\n    x = 1", "held.x, held[1] = 1, 2"])
 def test_what_defines_nothing_public_is_no_public_name(source):
     assert names_of(source) == []
 

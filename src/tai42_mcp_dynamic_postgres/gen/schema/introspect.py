@@ -3,37 +3,46 @@
 import keyword
 import re
 from dataclasses import dataclass
-from typing import Dict, List, NamedTuple, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from tai42_mcp_dynamic_postgres.database.connection import cursor
-from tai42_mcp_dynamic_postgres.gen.schema.codegen import is_json_type, sql_type_to_python_type
+from tai42_mcp_dynamic_postgres.gen.column_values import ValueForm
+from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_type_to_python_type, value_form
 
 
 class ColumnInfo(NamedTuple):
     """One introspected column."""
 
     name: str
-    # Python annotation string, e.g. ``Optional[int]`` or ``datetime.datetime``.
+    # Python annotation string, e.g. ``Optional[int]`` or ``Timestamp``.
     python_type: str
-    # json/jsonb column: its bound value must be wrapped in ``Json(...)``.
-    is_json: bool
+    # The form in which its values are bound; None where they are bound as text.
+    form: Optional[ValueForm]
     # Column has a database default (incl. serial/identity), so it is omittable
     # on insert and the default applies when omitted.
     has_default: bool
     nullable: bool
+    # What the connected role may do with the column. A column only the database
+    # may write (generated, or an ALWAYS identity) is neither insertable nor updatable.
+    readable: bool
+    insertable: bool
+    updatable: bool
 
 
 @dataclass
 class TableInfo:
-    """One introspected relation (table, partitioned table, view, or matview)."""
+    """One introspected relation (table, partitioned table, view, or matview) the connected role may use."""
 
     schema: str
     name: str
     # pg_class.relkind: 'r' ordinary, 'p' partitioned, 'v' view, 'm' matview.
     kind: str
     columns: List[ColumnInfo]
-    # Primary-key column names in key order; empty when the relation has no PK.
+    # Primary-key column names in key order; empty when the relation has no PK or
+    # one the role may not read whole.
     primary_key: List[str]
+    # Whether the role holds DELETE on the relation.
+    may_delete: bool
 
     @property
     def qualified(self) -> str:
@@ -45,6 +54,26 @@ class TableInfo:
         """Whether this relation accepts DML (ordinary or partitioned tables only)."""
         # Ordinary and partitioned tables accept DML; views/matviews are read-only.
         return self.kind in ("r", "p")
+
+    @property
+    def readable(self) -> List[ColumnInfo]:
+        """Columns a SELECT, and the WHERE of any statement, may name."""
+        return [col for col in self.columns if col.readable]
+
+    @property
+    def insertable(self) -> List[ColumnInfo]:
+        """Columns an INSERT may give a value for."""
+        return [col for col in self.columns if self.writable and col.insertable]
+
+    @property
+    def updatable(self) -> List[ColumnInfo]:
+        """Columns an UPDATE may set; none when the role can name no column to select the rows by."""
+        return [col for col in self.columns if self.writable and self.readable and col.updatable]
+
+    @property
+    def deletable(self) -> bool:
+        """Whether a DELETE may run and select its rows by a column."""
+        return self.writable and self.may_delete and bool(self.readable)
 
 
 # A foreign key as (table, [columns], ref_table, [ref_columns]); columns are
@@ -58,6 +87,14 @@ ForeignKey = Tuple[str, List[str], str, List[str]]
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
+# How a table or column gets no tool.
+_LEAVE_OUT = (
+    "only what the connected role (PG_USER) may use gets a tool, so give it no right on the table, or grant it the "
+    "table's other columns by name, as in GRANT SELECT (id, name) ON app.events TO agent. A right that comes from "
+    "ownership, a superuser, another role or PUBLIC counts too."
+)
+
+
 def _require_safe_identifier(kind: str, name: str) -> None:
     # Reject only hard keywords; soft keywords (match, case, type) stay valid
     # identifiers and are common column names.
@@ -66,38 +103,42 @@ def _require_safe_identifier(kind: str, name: str) -> None:
             f"Unsupported {kind} name {name!r}: tool generation requires identifiers that are valid, "
             f"non-reserved Python names that start with a letter ([A-Za-z][A-Za-z0-9_]*); a "
             f"leading-underscore name would become a Pydantic private attribute and silently drop the "
-            f"column. Rename it, or exclude it from the exposed schema (e.g. via a dedicated database "
-            f"role/search_path)."
+            f"column. Rename it, or leave it out: {_LEAVE_OUT}"
         )
 
 
-# User-defined enum type names; enum columns map to str rather than aborting.
-_ENUM_QUERY = """
-    SELECT t.typname
-    FROM pg_type t
-        JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE t.typtype = 'e'
-      AND n.nspname NOT IN ('pg_catalog', 'information_schema');
-"""
-
 # Ordinary ('r'), partitioned ('p'), view ('v'), and materialized view ('m')
-# relations. has_default covers explicit DEFAULTs and identity columns, so those
-# columns can be omitted on insert.
+# relations, temporary ones aside, with the columns the role holds any right on.
+# has_default covers explicit DEFAULTs and identity columns, so those columns can
+# be omitted on insert. is_enum speaks of the elements where the type is an array.
+# A type is named without its modifier, which may stand anywhere in the name: numeric(10,2),
+# timestamp(3) with time zone, interval hour to minute.
 _COLUMN_QUERY = """
     SELECT n.nspname AS schema,
            c.relname AS table,
            c.relkind AS kind,
+           has_table_privilege(c.oid, 'DELETE') AS may_delete,
            a.attname AS column,
-           pg_catalog.format_type(a.atttypid, a.atttypmod) AS type,
+           pg_catalog.format_type(a.atttypid, NULL) AS type,
+           COALESCE(element.typtype, t.typtype) = 'e' AS is_enum,
            a.attnotnull AS notnull,
-           (a.atthasdef OR a.attidentity <> '') AS has_default
+           (a.atthasdef OR a.attidentity <> '') AS has_default,
+           has_column_privilege(c.oid, a.attnum, 'SELECT') AS readable,
+           own.writable AND has_column_privilege(c.oid, a.attnum, 'INSERT') AS insertable,
+           own.writable AND has_column_privilege(c.oid, a.attnum, 'UPDATE') AS updatable
     FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         JOIN pg_attribute a ON a.attrelid = c.oid
+        JOIN pg_type t ON t.oid = a.atttypid
+        LEFT JOIN pg_type element ON element.typarray = t.oid
+        CROSS JOIN LATERAL (SELECT a.attgenerated = '' AND a.attidentity <> 'a' AS writable) own
     WHERE c.relkind IN ('r', 'p', 'v', 'm')
+      AND c.relpersistence <> 't'
       AND a.attnum > 0
       AND NOT a.attisdropped
       AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND has_schema_privilege(n.oid, 'USAGE')
+      AND has_column_privilege(c.oid, a.attnum, 'SELECT, INSERT, UPDATE')
     ORDER BY n.nspname, c.relname, a.attnum;
 """
 
@@ -141,63 +182,73 @@ _FK_QUERY = """
 """
 
 
+def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
+    """Build the tables, without their primary keys, from the rows of the column query."""
+    tables: Dict[str, TableInfo] = {}
+    for schema, table, kind, may_delete, column, col_type, is_enum, notnull, has_default, *rights in rows:
+        _require_safe_identifier("schema", schema)
+        _require_safe_identifier("table", table)
+        _require_safe_identifier("column", column)
+        key = f"{schema}.{table}"
+        try:
+            python_type = sql_type_to_python_type(col_type, nullable=not notnull, is_enum=is_enum)
+        except ValueError as error:
+            raise ValueError(f"Column {column!r} of table {key!r}: {error} To leave it out: {_LEAVE_OUT}") from error
+        if key not in tables:
+            tables[key] = TableInfo(
+                schema=schema, name=table, kind=kind, columns=[], primary_key=[], may_delete=may_delete
+            )
+        readable, insertable, updatable = rights
+        tables[key].columns.append(
+            ColumnInfo(
+                name=column,
+                python_type=python_type,
+                form=value_form(col_type),
+                has_default=has_default,
+                nullable=not notnull,
+                readable=readable,
+                insertable=insertable,
+                updatable=updatable,
+            )
+        )
+    return tables
+
+
 async def introspect_schema() -> Tuple[Dict[str, TableInfo], List[ForeignKey]]:
-    """Read the live schema and return ``(tables, foreign_keys)`` directly.
+    """Read what the connected role may use of the live schema and return ``(tables, foreign_keys)``.
 
     ``tables`` maps ``schema.table`` to its :class:`TableInfo` (columns in
-    ordinal order, primary key, and relation kind).
+    ordinal order, primary key, and relation kind). A key with a column the role
+    may not read is left out: no statement of its could name it.
     """
-    tables: Dict[str, TableInfo] = {}
-    # Constraint names are unique only per table, so group by
-    # ``(schema, table, conname)`` — not ``conname`` alone — to keep same-named
-    # constraints on different tables separate.
-    fk_groups: Dict[Tuple[str, str, str], ForeignKey] = {}
-
     async with cursor() as cur:
-        await cur.execute(_ENUM_QUERY)
-        enum_types: Set[str] = {row[0] for row in await cur.fetchall()}
-
         await cur.execute(_COLUMN_QUERY)
-        for schema, table, kind, column, col_type, notnull, has_default in await cur.fetchall():
-            _require_safe_identifier("schema", schema)
-            _require_safe_identifier("table", table)
-            _require_safe_identifier("column", column)
-            nullable = not notnull
-            py_type = sql_type_to_python_type(col_type, nullable=nullable, enum_types=enum_types)
-            col = ColumnInfo(
-                name=column,
-                python_type=py_type,
-                is_json=is_json_type(col_type),
-                has_default=bool(has_default),
-                nullable=nullable,
-            )
-            key = f"{schema}.{table}"
-            if key not in tables:
-                tables[key] = TableInfo(schema=schema, name=table, kind=kind, columns=[], primary_key=[])
-            tables[key].columns.append(col)
+        tables = _assemble_tables(await cur.fetchall())
+        readable = {(key, col.name) for key, info in tables.items() for col in info.readable}
 
+        primary_keys: Dict[str, List[str]] = {}
         await cur.execute(_PK_QUERY)
         for schema, table, column in await cur.fetchall():
-            key = f"{schema}.{table}"
-            if key in tables:
-                tables[key].primary_key.append(column)
+            primary_keys.setdefault(f"{schema}.{table}", []).append(column)
+        for key, columns in primary_keys.items():
+            if all((key, column) in readable for column in columns):
+                tables[key].primary_key = columns
 
+        # Constraint names are unique only per table, so group by
+        # ``(schema, table, conname)`` — not ``conname`` alone — to keep same-named
+        # constraints on different tables separate.
+        fk_groups: Dict[Tuple[str, str, str], ForeignKey] = {}
         await cur.execute(_FK_QUERY)
         for conname, schema, table, column, ref_schema, ref_table, ref_column in await cur.fetchall():
-            for kind_name, name in (
-                ("schema", schema),
-                ("table", table),
-                ("column", column),
-                ("schema", ref_schema),
-                ("table", ref_table),
-                ("column", ref_column),
-            ):
-                _require_safe_identifier(kind_name, name)
-            group_key = (schema, table, conname)
-            if group_key not in fk_groups:
-                fk_groups[group_key] = (f"{schema}.{table}", [], f"{ref_schema}.{ref_table}", [])
-            _, cols, _, ref_cols = fk_groups[group_key]
+            _, cols, _, ref_cols = fk_groups.setdefault(
+                (schema, table, conname), (f"{schema}.{table}", [], f"{ref_schema}.{ref_table}", [])
+            )
             cols.append(column)
             ref_cols.append(ref_column)
 
-    return tables, list(fk_groups.values())
+    foreign_keys = [
+        (table, cols, ref_table, ref_cols)
+        for table, cols, ref_table, ref_cols in fk_groups.values()
+        if all((table, col) in readable for col in cols) and all((ref_table, col) in readable for col in ref_cols)
+    ]
+    return tables, foreign_keys

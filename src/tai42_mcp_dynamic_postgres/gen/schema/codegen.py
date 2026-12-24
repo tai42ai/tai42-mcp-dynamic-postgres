@@ -1,118 +1,115 @@
 """Map PostgreSQL types to Python annotations and build Pydantic row models."""
 
-from typing import AbstractSet, FrozenSet, List, Tuple
+from typing import FrozenSet, List, Optional, Tuple
 
-# PostgreSQL scalar type -> Python annotation. Arrays derive ``T[]`` -> ``List[T]``;
-# modifiers like ``numeric(10,2)`` are stripped. Temporal/uuid/numeric/json map to
-# native objects, not ``str`` (psycopg returns them native).
+from tai42_mcp_dynamic_postgres.gen.column_values import ValueForm
+
+# PostgreSQL scalar type, by the name ``pg_catalog.format_type`` gives it without a modifier -> Python
+# annotation ``T``, the type psycopg returns on a pooled connection. A column's is ``Given[T]``, that of an
+# array ``Array[T]``, and that of an array of ``json`` or ``jsonb`` ``List[Any]``.
 SQL_TO_PYTHON = {
     # Integer types
-    "serial": "int",
-    "bigserial": "int",
-    "smallserial": "int",
     "smallint": "int",
     "integer": "int",
-    "int": "int",
     "bigint": "int",
     # Floating point
-    "real": "float",
-    "double precision": "float",
-    # Exact numeric -> Decimal (psycopg returns decimal.Decimal)
-    "numeric": "Decimal",
-    "decimal": "Decimal",
+    "real": "Real",
+    "double precision": "Real",
+    # Exact numeric -> decimal.Decimal
+    "numeric": "Numeric",
     # Boolean
     "boolean": "bool",
-    "bool": "bool",
     # Character types
     "text": "str",
-    "varchar": "str",
     "character varying": "str",
-    "char": "str",
     "character": "str",
-    # UUID -> uuid.UUID (psycopg returns uuid.UUID)
     "uuid": "uuid.UUID",
-    # Temporal types -> native datetime objects
-    "date": "datetime.date",
-    "timestamp": "datetime.datetime",
-    "timestamp without time zone": "datetime.datetime",
-    "timestamp with time zone": "datetime.datetime",
-    "timestamptz": "datetime.datetime",
-    "time": "datetime.time",
-    "time without time zone": "datetime.time",
-    "time with time zone": "datetime.time",
+    # Temporal types -> native datetime objects, and text for a value they cannot hold
+    "date": "Date",
+    "timestamp without time zone": "Timestamp",
+    "timestamp with time zone": "Timestamptz",
+    "time without time zone": "Time",
+    "time with time zone": "Timetz",
     # JSON types -> Any (a scalar json value such as 42, "x", or true must validate)
     "json": "Any",
     "jsonb": "Any",
-    # Other scalars
-    "bytea": "bytes",
+    # Carried as the text PostgreSQL writes and reads
+    "bytea": "str",
     "inet": "str",
     "cidr": "str",
     "macaddr": "str",
     "interval": "str",
     # Vector (pgvector)  # noqa: ERA001 - section label for the pgvector entry, not commented-out code
-    "vector": "List[float]",
+    "vector": "List[Given[float]]",
 }
 
-# json/jsonb column values must be adapted with ``Json(...)`` when bound; every
-# other type (including arrays) is passed natively.
+# psycopg reads and writes a vector, and no array of them.
+_NO_ARRAY: FrozenSet[str] = frozenset({"vector"})
+
 _JSON_TYPES: FrozenSet[str] = frozenset({"json", "jsonb"})
 
 
-def _base_type(sql_type: str) -> str:
-    """Strip a type modifier such as ``numeric(10,2)`` or ``vector(768)``."""
-    return sql_type.split("(", 1)[0].strip()
-
-
-def _scalar_python_type(sql_type: str, enum_types: AbstractSet[str]) -> str:
-    base = _base_type(sql_type)
-    # A user-defined enum maps to str; its type name is not in SQL_TO_PYTHON.
-    if base in enum_types or base.split(".")[-1] in enum_types:
-        return "str"
-    if sql_type in SQL_TO_PYTHON:
-        return SQL_TO_PYTHON[sql_type]
-    if base in SQL_TO_PYTHON:
-        return SQL_TO_PYTHON[base]
-    raise ValueError(
-        f"Unsupported PostgreSQL type {sql_type!r}: no Python mapping. "
-        f"Add it to SQL_TO_PYTHON, or exclude the column from the exposed schema."
-    )
-
-
-def sql_type_to_python_type(sql_type: str, nullable: bool, enum_types: AbstractSet[str] = frozenset()) -> str:
-    """Map a ``pg_catalog.format_type`` string to a Python annotation.
-
-    Unknown types raise rather than silently widening to ``Any``. ``enum_types``
-    is the set of user-defined enum type names; enum columns map to ``str``.
-    """
+def _split_array(sql_type: str) -> Tuple[str, bool]:
+    """Return the type, or the element type of an array, in lower case, and whether it is an array."""
     sql_type = sql_type.lower().strip()
-    if sql_type.endswith("[]"):
-        py_type = f"List[{_scalar_python_type(sql_type[:-2].strip(), enum_types)}]"
+    return sql_type.removesuffix("[]"), sql_type.endswith("[]")
+
+
+def sql_type_to_python_type(sql_type: str, nullable: bool, is_enum: bool = False) -> str:
+    """Map a type, as ``pg_catalog.format_type`` names it without a modifier, to a Python annotation.
+
+    ``is_enum`` tells that the type, or the element type of an array, is a
+    user-defined enum: it maps to ``str`` whatever its name. Any other unknown
+    type raises rather than silently widening to ``Any``.
+    """
+    scalar, is_array = _split_array(sql_type)
+    if not is_enum and (scalar not in SQL_TO_PYTHON or (is_array and scalar in _NO_ARRAY)):
+        raise ValueError(f"Unsupported PostgreSQL type {sql_type!r}: no Python mapping.")
+    py_type = "str" if is_enum else SQL_TO_PYTHON[scalar]
+    if not is_array:
+        py_type = f"Given[{py_type}]"
+    elif scalar in _JSON_TYPES:
+        # A json element may itself be null or a list.
+        py_type = "List[Any]"
     else:
-        py_type = _scalar_python_type(sql_type, enum_types)
+        py_type = f"Array[{py_type}]"
     return f"Optional[{py_type}]" if nullable else py_type
 
 
-def is_json_type(sql_type: str) -> bool:
-    """True if a scalar json/jsonb column (whose value must be ``Json``-wrapped)."""
-    sql_type = sql_type.lower().strip()
-    if sql_type.endswith("[]"):
-        return False
-    return _base_type(sql_type) in _JSON_TYPES
+def value_form(sql_type: str) -> Optional[ValueForm]:
+    """Return the form in which a value of the type is bound, or None where it is bound as text."""
+    scalar, is_array = _split_array(sql_type)
+    if scalar in _JSON_TYPES:
+        return "json_array" if is_array else "json"
+    return "vector" if scalar == "vector" else None
 
 
-def sql_columns_to_pydantic_model(prefix: str, table: str, columns: List[Tuple[str, str]]) -> Tuple[str, str]:
+def field_name(column: str) -> str:
+    """Name of the model field that carries ``column``; the column's own name is the field's alias.
+
+    The prefix keeps a column from taking the name of a type an annotation uses,
+    or of a member every pydantic model has.
+    """
+    return f"column_{column}"
+
+
+def sql_columns_to_pydantic_model(
+    prefix: str, table: str, columns: List[Tuple[str, str]], refuse_unknown: bool = False
+) -> Tuple[str, str]:
     """Return the model class name and its generated source for the given columns.
 
-    Optional-typed columns default to ``None``; an empty column list yields a
-    body of ``pass``.
+    ``table`` is unchanged in the class name but for its dots, so two tables whose
+    tools differ in name never share a model. Optional-typed columns default to
+    ``None``. A row is given under the names of its columns, whatever serialises it.
+    With ``refuse_unknown`` a value for any other name is an error.
     """
-    name = f"{prefix}_{table}_row"
-    model_name = "".join(word.capitalize() for word in name.replace(".", "_").split("_"))
+    operation = "".join(word.capitalize() for word in prefix.split("_"))
+    model_name = f"{operation}Row_{table.replace('.', '_')}"
 
     def format_field(col: str, typ: str) -> str:
-        default = " = None" if typ.startswith("Optional[") else ""
-        return f"    {col}: {typ}{default}"
+        default = "default=None, " if typ.startswith("Optional[") else ""
+        return f'    {field_name(col)}: {typ} = Field({default}alias="{col}")'
 
-    body = "\n".join(format_field(col, typ) for col, typ in columns) if columns else "    pass"
-    model_code = f"\nclass {model_name}(BaseModel):\n{body}\n"
-    return model_name, model_code
+    config = '"serialize_by_alias": True' + (', "extra": "forbid"' if refuse_unknown else "")
+    body = [f"    model_config = {{{config}}}", *(format_field(col, typ) for col, typ in columns)]
+    return model_name, "\n".join([f"\nclass {model_name}(BaseModel):", *body, ""])

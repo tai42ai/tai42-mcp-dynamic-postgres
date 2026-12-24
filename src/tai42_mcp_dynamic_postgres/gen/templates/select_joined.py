@@ -1,36 +1,26 @@
 """Runtime helper backing the generated ``select_joined`` tools."""
 
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any, List
 
 from psycopg import sql
 
-from tai42_mcp_dynamic_postgres.gen.filters.builder import resolver_from_column_map
-from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
-from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
-from tai42_mcp_dynamic_postgres.gen.templates.select_runner import run_select
-
-# A select item as (identifier_parts, alias), e.g. (["public", "users", "id"], "public_users_id").
-SelectItem = Tuple[List[str], str]
-# A join predicate as (left_parts, right_parts).
-JoinCondition = Tuple[List[str], List[str]]
-# A join step as (join_table_parts, [conditions...]).
-JoinStep = Tuple[List[str], List[JoinCondition]]
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues
+from tai42_mcp_dynamic_postgres.gen.filters.builder import resolver_from_select_items
+from tai42_mcp_dynamic_postgres.gen.joins import JoinStep, SelectItem
+from tai42_mcp_dynamic_postgres.gen.templates.select_runner import RowArguments, run_select
 
 
 async def select_joined_tmpl(
     select_items: List[SelectItem],
+    columns: ColumnValues,
     from_parts: List[str],
     joins: List[JoinStep],
-    column_map: Dict[str, str],
-    where: Optional[WhereFilter] = None,
-    order_by: Optional[List[OrderByItem]] = None,
-    limit: Optional[int] = None,
-    offset: Optional[int] = None,
-    model: Optional[Type[Any]] = None,
+    *rows: *RowArguments,
 ) -> List[Any]:
     """Run the joined SELECT and return rows as ``model`` instances (or dicts).
 
-    Applies the aliased ``where``, ``order_by``, ``limit``, and ``offset``.
+    ``rows`` are the arguments of ``run_select`` from ``where`` on; their fields
+    are the aliases of ``select_items``, by which ``columns`` names each column too.
     """
     # Every exposed column is projected explicitly (ignored columns are already
     # absent from ``select_items``); an empty projection would build an invalid
@@ -40,9 +30,7 @@ async def select_joined_tmpl(
     # The SELECT list, FROM table, and every JOIN identifier are emitted as
     # quoted ``sql.Identifier`` composables (never raw text), so reserved words
     # and mixed-case identifiers produce valid SQL.
-    select_sql = sql.SQL("SELECT ") + sql.SQL(", ").join(
-        sql.SQL("{} AS {}").format(sql.Identifier(*parts), sql.Identifier(alias)) for parts, alias in select_items
-    )
+    select_sql = sql.SQL("SELECT ") + sql.SQL(", ").join(sql.Identifier(*parts) for parts, _ in select_items)
     query: sql.Composed = select_sql + sql.SQL(" FROM {}").format(sql.Identifier(*from_parts))
     for table_parts, conditions in joins:
         on_sql = sql.SQL(" AND ").join(
@@ -50,4 +38,5 @@ async def select_joined_tmpl(
         )
         query += sql.SQL(" LEFT JOIN {} ON ").format(sql.Identifier(*table_parts)) + on_sql
 
-    return await run_select(query, resolver_from_column_map(column_map), where, order_by, limit, offset, model)
+    fields = [alias for _, alias in select_items]
+    return await run_select(query, fields, resolver_from_select_items(select_items, columns), *rows)

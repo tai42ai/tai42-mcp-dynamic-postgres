@@ -9,20 +9,21 @@ Schema-driven generator for **safe, scoped PostgreSQL DML tools** in
 Point it at a PostgreSQL database and it introspects the schema and generates one
 typed MCP tool per DML operation per table — `insert`, `select`, `update`,
 `delete`, plus optional `select_joined`. The agent gets exactly those tools and
-nothing else: no raw SQL, no schema changes, no access to tables you didn't
-expose.
+nothing else: no raw SQL, no schema changes, no tool for a table or an operation
+the PostgreSQL role it connects as has no right to.
 
 ## Why
 
 Giving an agent database access usually means choosing between read-only access
 or risking that the agent runs arbitrary SQL and changes data or settings you
 never intended. This project gives you a controlled middle ground: a fixed set
-of generated, validated, parameterized tools scoped to the tables and operations
-you choose.
+of generated, validated, parameterized tools scoped to the tables, columns and
+operations you grant that role.
 
 ## What it does
 
-- Introspects your schema (tables, columns, types, foreign keys, `pgvector`).
+- Introspects what the connected role may use of your schema (tables, columns, types,
+  foreign keys, `pgvector`).
 - Generates a FastMCP tool per DML operation per table, each with a dedicated
   Pydantic input model derived from the table.
 - Supports rich, **injection-safe** filtering (`WhereFilter`) and ordering,
@@ -77,18 +78,7 @@ also [SECURITY.md](SECURITY.md) before deploying.
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-```bash
-uv venv --python 3.13
-uv pip install --no-sources --editable ".[dev,test-integration]"
-uv run --no-sync ruff check .
-uv run --no-sync ruff format --check .
-uv run --no-sync pyright
-uv run --no-sync pytest --cov --cov-report=term-missing                 # unit tests
-bash scripts/whole_repo_checks.sh       # duplicates, import layers, guarded doors, dead code
-uv run --no-sync pytest -m integration  # CRUD tests against real Postgres (needs Docker)
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, the set-up and the checks to run.
 
 ## License
 

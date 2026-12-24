@@ -2,10 +2,13 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from importlib.metadata import version
 
 from fastmcp import FastMCP
 
 from tai42_mcp_dynamic_postgres.database.connection import close_connection_pool, get_connection_pool
+
+DISTRIBUTION = "tai42-mcp-dynamic-postgres"
 
 
 @asynccontextmanager
@@ -22,4 +25,4 @@ async def lifespan(server: FastMCP) -> AsyncGenerator[None, None]:
         await close_connection_pool()
 
 
-mcp_app: FastMCP = FastMCP(lifespan=lifespan)
+mcp_app: FastMCP = FastMCP(DISTRIBUTION, version=version(DISTRIBUTION), lifespan=lifespan)

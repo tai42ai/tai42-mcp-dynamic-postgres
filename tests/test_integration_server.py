@@ -1,0 +1,196 @@
+"""End-to-end tests of the command: a server of its own process against a real PostgreSQL.
+
+Marked `integration`: they need Docker and the `test-integration` extra, and fail
+without either. Run with: pytest -m integration
+"""
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
+from fastmcp.exceptions import ToolError
+
+from served_tools import run_sql
+
+pytestmark = pytest.mark.integration
+
+COMMAND = [sys.executable, "-m", "tai42_mcp_dynamic_postgres.cli.main"]
+
+
+def server(*arguments, log_file=None):
+    """Return a client that starts the command with ``arguments`` and the test's settings, over stdio."""
+    return Client(StdioTransport(COMMAND[0], [*COMMAND[1:], *arguments], env=dict(os.environ), log_file=log_file))
+
+
+async def served_tools(*arguments):
+    async with server(*arguments) as client:
+        return {tool.name: tool for tool in await client.list_tools()}
+
+
+@pytest.fixture
+async def shop(db):
+    """Two tables in a schema of their own, joined by a foreign key, and one row in each."""
+    await run_sql(
+        "DROP SCHEMA IF EXISTS shop CASCADE",
+        "CREATE SCHEMA shop",
+        "CREATE TABLE shop.shelves (id serial PRIMARY KEY, label text)",
+        "CREATE TABLE shop.parts (id serial PRIMARY KEY, name text, shelf_id integer REFERENCES shop.shelves (id))",
+        "INSERT INTO shop.shelves (label) VALUES ('left')",
+        "INSERT INTO shop.parts (name, shelf_id) VALUES ('bolt', 1)",
+    )
+    yield
+    await run_sql("DROP SCHEMA shop CASCADE")
+
+
+@pytest.mark.usefixtures("shop")
+async def test_each_verb_has_a_tool_and_readonly_leaves_the_reads():
+    parts = {f"{verb}_shop_parts" for verb in ("select", "insert", "update", "delete")}
+    assert parts <= (await served_tools()).keys()
+    readonly = await served_tools("--readonly")
+    assert parts & readonly.keys() == {"select_shop_parts"}
+    assert [name for name in readonly if not name.startswith("select_")] == []
+
+
+@pytest.mark.usefixtures("shop")
+async def test_an_unfiltered_write_needs_the_flag():
+    writes = {"update_shop_parts": {"data": {"name": "nut"}}, "delete_shop_parts": {}}
+    async with server() as client:
+        for tool, arguments in writes.items():
+            with pytest.raises(ToolError, match="without a WHERE filter"):
+                await client.call_tool(tool, arguments)
+    async with server("--allow-unfiltered") as client:
+        for tool, arguments in writes.items():
+            assert (await client.call_tool(tool, arguments)).data == 1
+
+
+@pytest.mark.usefixtures("shop")
+async def test_the_columns_and_joins_named_on_the_command_line_shape_the_tools():
+    group = "shop.parts,shop.shelves"
+    ignored = ["--ignore-select-column", "name", "--ignore-select-joined-column", "label"]
+    writes = ["--ignore-insert-column", "name", "--ignore-update-column", "shelf_id"]
+    async with server("--select-joined", group, *ignored, *writes) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        joined = next(name for name in tools if name.startswith("select_joined_"))
+        rows = (await client.call_tool("select_shop_parts", {})).structured_content["result"]
+        joined_rows = (await client.call_tool(joined, {})).structured_content["result"]
+    assert [row.keys() for row in rows] == [{"id", "shelf_id"}]
+    assert "shop_parts_name" in joined_rows[0]
+    assert "shop_shelves_label" not in joined_rows[0]
+    inserted = json.dumps(tools["insert_shop_parts"].inputSchema)
+    updated = json.dumps(tools["update_shop_parts"].inputSchema)
+    assert '"name"' not in inserted
+    assert '"shelf_id"' in inserted
+    assert '"name"' in updated
+    assert '"shelf_id"' not in updated
+
+
+@pytest.mark.usefixtures("shop")
+async def test_the_rows_an_insert_takes_and_gives_and_a_select_gives_are_described_without_a_reference():
+    # A client follows a reference for every value of every row it checks. A filter nests in itself, so the input of a
+    # tool that takes one, a select, an update or a delete, is served with its references.
+    await run_sql("CREATE TABLE shop.tagged (id serial PRIMARY KEY, at timestamptz, tags text[], days date[])")
+    tools = await served_tools()
+    for schema, column in (
+        (tools["insert_shop_tagged"].inputSchema, "tags"),
+        (tools["insert_shop_tagged"].outputSchema, "id"),
+        (tools["select_shop_tagged"].outputSchema, "tags"),
+    ):
+        assert column in json.dumps(schema)
+        assert "$ref" not in json.dumps(schema)
+        assert "$defs" not in schema
+
+
+@pytest.mark.usefixtures("shop")
+async def test_no_overwrite_serves_the_tools_that_are_there():
+    assert "select_shop_extra" not in await served_tools()
+    await run_sql("CREATE TABLE shop.extra (id serial PRIMARY KEY)")
+    assert "select_shop_extra" not in await served_tools("--no-overwrite")
+    assert "select_shop_extra" in await served_tools()
+
+
+async def test_vector_columns_work_for_a_role_whose_search_path_misses_the_extension(db, set_settings):
+    await run_sql(
+        "DROP SCHEMA IF EXISTS app CASCADE",
+        "DROP ROLE IF EXISTS agent",
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.docs (id serial PRIMARY KEY, name text, embedding vector(3))",
+        "CREATE ROLE agent LOGIN PASSWORD 'agent'",
+        "ALTER ROLE agent SET search_path = app",
+        "GRANT USAGE ON SCHEMA app TO agent",
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO agent",
+        "GRANT USAGE ON ALL SEQUENCES IN SCHEMA app TO agent",
+    )
+    set_settings(PG_USER="agent", PG_PASSWORD="agent")
+    rows = [{"name": "x", "embedding": [1, 0, 0]}, {"name": "y", "embedding": [0, 1, 0]}]
+    nearest = {"query": [0.9, 0.1, 0], "distance": "l2"}
+    async with server() as client:
+        await client.call_tool("insert_app_docs", {"params": rows})
+        near = await client.call_tool(
+            "select_app_docs", {"where": {"embedding": {"knn": nearest | {"threshold": 0.5}}}}
+        )
+        ordered = await client.call_tool("select_app_docs", {"order_by": [{"field": "embedding", "knn": nearest}]})
+    assert [(row["name"], row["embedding"]) for row in near.structured_content["result"]] == [("x", [1.0, 0.0, 0.0])]
+    assert [row["name"] for row in ordered.structured_content["result"]] == ["x", "y"]
+
+
+async def test_a_database_without_pgvector_starts_without_a_word_about_it(db, tmp_path):
+    await run_sql("DROP EXTENSION vector CASCADE", "CREATE TABLE IF NOT EXISTS public.plain (id int)")
+    log = tmp_path / "server.log"
+    async with server(log_file=log) as client:
+        assert "select_public_plain" in {tool.name for tool in await client.list_tools()}
+    assert "vector" not in log.read_text()
+
+
+def wait_for(happened):
+    """Wait until ``happened`` gives a true value; fail after a minute."""
+    deadline = time.monotonic() + 60
+    while not happened():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def accepts_connections(port):
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.usefixtures("db", "interruptible")
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+async def test_an_interrupted_server_ends_with_130(transport):
+    port = free_port()
+    arguments = [] if transport == "stdio" else ["-t", transport, "--port", str(port)]
+    process = subprocess.Popen(
+        [*COMMAND, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    try:
+        if transport == "stdio":
+            client = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
+            request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": client}
+            process.stdin.write(json.dumps(request) + "\n")
+            process.stdin.flush()
+            assert "serverInfo" in process.stdout.readline()
+        else:
+            wait_for(lambda: accepts_connections(port))
+        process.send_signal(signal.SIGINT)
+        assert process.wait(timeout=30) == 130
+        errors = process.stderr.read()
+        assert "Aborted" not in errors
+        assert "Traceback" not in errors
+        # What was logged before the end is all there.
+        assert "Starting MCP server" in errors
+    finally:
+        process.kill()
+        process.communicate()

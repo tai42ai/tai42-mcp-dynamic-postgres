@@ -4,16 +4,35 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from tai42_mcp_dynamic_postgres.config.settings import pg_settings
+from tai42_mcp_dynamic_postgres.gen.folder import write_whole
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
 
-OUTPUT_DIR = Path(pg_settings.tools_dir)
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+# The imports every generated module starts with; each generator adds its own below them.
+TOOL_IMPORTS = """# This file is auto-generated. Do not edit manually.
 
-TOOLS_SUFFIX = "tools"
+import uuid
+from typing import Any, Optional, List, Union
+from pydantic import BaseModel, Field
+from tai42_mcp_dynamic_postgres.core.app import mcp_app
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
+from tai42_mcp_dynamic_postgres.gen.schema.column_types import (
+    Array, Date, Given, Numeric, Real, Time, Timestamp, Timestamptz, Timetz,
+)
+"""
 
 # (model_code, tool_code) for one generated tool; model_code may be empty.
 Chunk = Tuple[str, str]
+
+
+def names(columns: Iterable[ColumnInfo]) -> List[str]:
+    """Return the names of ``columns``."""
+    return [col.name for col in columns]
+
+
+def column_values_source(columns: Iterable[Tuple[str, ColumnInfo]]) -> str:
+    """Return the source of the mapping that gives a runtime helper each of the named ``columns``."""
+    values = ((name, f", {col.form!r}" if col.form else "", col.python_type) for name, col in columns)
+    return "{" + ", ".join(f"{name!r}: ColumnValue({python_type}{form})" for name, form, python_type in values) + "}"
 
 
 class BaseGen(ABC):
@@ -31,19 +50,14 @@ class BaseGen(ABC):
         """Yield a ``(model_code, tool_code)`` pair per generated tool."""
 
     @property
-    def output_path(self) -> Path:
-        """Path of this generator's tool file in the output directory."""
-        return OUTPUT_DIR / f"{self.prefix}_{TOOLS_SUFFIX}.py"
-
-    @property
     def module_name(self) -> str:
         """Importable module name of this generator's tool file."""
-        return f"{self.prefix}_{TOOLS_SUFFIX}"
+        return f"{self.prefix}_tools"
 
     @property
-    def is_exists(self) -> bool:
-        """Whether this generator's tool file already exists on disk."""
-        return self.output_path.exists()
+    def file_name(self) -> str:
+        """Name of this generator's tool file."""
+        return f"{self.module_name}.py"
 
     def func_name(self, table: str) -> str:
         """Tool function name for ``table``, flattening ``schema.table`` to ``schema_table``."""
@@ -57,26 +71,17 @@ class BaseGen(ABC):
             chunks.append(tool_code)
         return chunks
 
-    def generate_file(self, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> None:
-        """Write the generated tool module to :attr:`output_path`."""
-        # Generate fully before truncating the target, so a generation failure
-        # leaves any existing file intact rather than half-written.
-        code = "".join(chunk for chunk in self.generate_tools(tables, fks) if chunk)
-        self.output_path.write_text(code)
+    def generate_file(self, folder: Path, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> None:
+        """Write the generated tool module into ``folder``."""
+        write_whole(folder / self.file_name, "".join(self.generate_tools(tables, fks)))
 
 
 class TableGen(BaseGen):
     """Base for generators that emit one tool per table."""
 
-    # Write generators (insert/update/delete) override this: views and
-    # materialized views are read-only and get no write tools.
-    writable_only: bool = False
-
     def tool_chunks(self, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> Iterable[Chunk]:
-        """Yield one chunk per table, skipping non-writable relations for write generators."""
+        """Yield one chunk per table the role may run this operation on."""
         for table_info in tables.values():
-            if self.writable_only and not table_info.writable:
-                continue
             chunk = self.generate_tool(table_info)
             if chunk is not None:
                 yield chunk
@@ -85,11 +90,6 @@ class TableGen(BaseGen):
     def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
         """Build the (model_code, tool_code) for a single table, or None to skip it."""
 
-    @staticmethod
-    def col_names(table_info: TableInfo) -> List[str]:
-        """Names of every column of ``table_info``, ignore list not applied."""
-        return [col.name for col in table_info.columns]
-
-    def included(self, table_info: TableInfo) -> List[ColumnInfo]:
-        """Columns kept after applying ``ignore_columns``."""
-        return [col for col in table_info.columns if col.name not in self.ignore_columns]
+    def included(self, columns: List[ColumnInfo]) -> List[ColumnInfo]:
+        """Return the columns kept after applying ``ignore_columns``."""
+        return [col for col in columns if col.name not in self.ignore_columns]

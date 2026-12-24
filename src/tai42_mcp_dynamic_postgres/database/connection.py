@@ -8,10 +8,9 @@ from typing import Any, Optional
 
 from psycopg import AsyncConnection, AsyncCursor
 from psycopg.conninfo import make_conninfo
-from psycopg.rows import AsyncRowFactory
 from psycopg_pool import AsyncConnectionPool
 
-from tai42_mcp_dynamic_postgres.config.settings import pg_settings
+from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
 from tai42_mcp_dynamic_postgres.database.type_adapters import register_types_loaders
 
 logger = logging.getLogger(__name__)
@@ -22,6 +21,12 @@ _pool: Optional[AsyncConnectionPool[AsyncConnection[Any]]] = None
 _pool_lock = asyncio.Lock()
 
 
+# How a session writes and reads values is not left to the role or the database, whose own settings may differ:
+# psycopg reads a timestamptz in the ISO style alone, a float keeps its value only with the extra digits, a null in an
+# array is otherwise the text NULL, and text comes as bytes, or not at all, in another encoding.
+_SESSION_SETTINGS = {"datestyle": "ISO", "extra_float_digits": "3", "array_nulls": "on", "client_encoding": "UTF8"}
+
+
 def _build_conninfo() -> str:
     """Assemble the libpq conninfo string from settings.
 
@@ -29,14 +34,16 @@ def _build_conninfo() -> str:
     characters cannot break out. Built lazily and never stored at module scope, so
     the cleartext password is not a global.
     """
+    settings = postgres_settings()
+    # Cap any single statement so a runaway query cannot hold a pool slot.
+    session = {"statement_timeout": settings.statement_timeout, **_SESSION_SETTINGS}
     return make_conninfo(
-        host=pg_settings.host,
-        port=pg_settings.port,
-        dbname=pg_settings.db,
-        user=pg_settings.user,
-        password=pg_settings.password.get_secret_value(),
-        # Cap any single statement so a runaway query cannot hold a pool slot.
-        options=f"-c statement_timeout={pg_settings.statement_timeout}",
+        host=settings.host,
+        port=settings.port,
+        dbname=settings.db,
+        user=settings.user,
+        password=settings.password.get_secret_value(),
+        options=" ".join(f"-c {name}={value}" for name, value in session.items()),
     )
 
 
@@ -49,12 +56,13 @@ async def get_connection_pool() -> AsyncConnectionPool[AsyncConnection[Any]]:
     global _pool
     async with _pool_lock:
         if _pool is None:
+            settings = postgres_settings()
             pool: AsyncConnectionPool[AsyncConnection[Any]] = AsyncConnectionPool(
                 conninfo=_build_conninfo(),
-                min_size=pg_settings.pool_min_size,
-                max_size=pg_settings.pool_max_size,
-                timeout=pg_settings.pool_timeout,
-                max_lifetime=pg_settings.pool_max_lifetime,
+                min_size=settings.pool_min_size,
+                max_size=settings.pool_max_size,
+                timeout=settings.pool_timeout,
+                max_lifetime=settings.pool_max_lifetime,
                 # Register type loaders once per physical connection, not per checkout.
                 configure=register_types_loaders,
                 open=False,
@@ -114,30 +122,7 @@ async def get_async_connection() -> AsyncGenerator[AsyncConnection[Any], None]:
 
 
 @asynccontextmanager
-async def cursor(
-    name: str = "",
-    *,
-    binary: bool = False,
-    row_factory: Optional[AsyncRowFactory[Any]] = None,
-    scrollable: Optional[bool] = None,
-    withhold: bool = False,
-) -> AsyncGenerator[AsyncCursor[Any], None]:
-    """Async context manager yielding a cursor over a pooled connection.
-
-    ``row_factory`` is forwarded only when supplied, so the connection's default
-    applies otherwise.
-    """
-    # Forward row_factory only when supplied so the connection's default
-    # row factory is used otherwise.
-    extra: dict[str, Any] = {} if row_factory is None else {"row_factory": row_factory}
-    async with (
-        get_async_connection() as conn,
-        conn.cursor(
-            name=name,
-            binary=binary,
-            scrollable=scrollable,
-            withhold=withhold,
-            **extra,
-        ) as cur,
-    ):
+async def cursor() -> AsyncGenerator[AsyncCursor[Any], None]:
+    """Async context manager yielding a cursor over a pooled connection."""
+    async with get_async_connection() as conn, conn.cursor() as cur:
         yield cur

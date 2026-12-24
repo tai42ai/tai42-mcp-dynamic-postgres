@@ -1,7 +1,7 @@
 """End-to-end CRUD tests against a real PostgreSQL instance.
 
-Marked `integration` and skipped automatically when Docker / testcontainers
-are unavailable. Run with: pytest -m integration
+Marked `integration`: they need Docker and the `test-integration` extra, and fail
+without either. Run with: pytest -m integration
 """
 
 import datetime
@@ -9,50 +9,19 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from row_arguments import row_arguments
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
-def pg_dsn():
-    testcontainers = pytest.importorskip("testcontainers.postgres")
-    # pgvector image so the KNN / vector-column paths can run.
-    with testcontainers.PostgresContainer("pgvector/pgvector:pg16") as pg:
-        yield (
-            f"host={pg.get_container_host_ip()} "
-            f"port={pg.get_exposed_port(5432)} "
-            f"dbname={pg.dbname} "
-            f"user={pg.username} "
-            f"password={pg.password}"
-        )
-
-
-@pytest.fixture
-async def db(pg_dsn, monkeypatch):
-    import tai42_mcp_dynamic_postgres.database.connection as conn_mod
-
-    # Build the pool against the container by patching the conninfo builder, then
-    # reset the process-wide singleton so it is rebuilt against the container.
-    monkeypatch.setattr(conn_mod, "_build_conninfo", lambda: pg_dsn)
-    await conn_mod.close_connection_pool()
-
-    from tai42_mcp_dynamic_postgres.database.connection import close_connection_pool, cursor
-
-    async with cursor() as cur:
-        await cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        await cur.execute("DROP TABLE IF EXISTS public.items")
-        await cur.execute("CREATE TABLE public.items (id serial PRIMARY KEY, name text, qty integer)")
-        await cur.connection.commit()
-
-    yield
-
-    await close_connection_pool()
-
-
-COLS = ["id", "name", "qty"]
+ID = {"id": ColumnValue(int)}
+WRITTEN = {"name": ColumnValue(str), "qty": ColumnValue(int)}
+COLS = ID | WRITTEN
+N = {"n": ColumnValue(int)}
 
 
 class ItemUpdate(BaseModel):
@@ -60,76 +29,103 @@ class ItemUpdate(BaseModel):
     qty: int | None = None
 
 
-async def test_insert_select_update_delete_roundtrip(db):
+class ItemKey(BaseModel):
+    model_config = {"serialize_by_alias": True}
+    column_id: int = Field(alias="id")
+
+
+class PairKey(BaseModel):
+    model_config = {"serialize_by_alias": True}
+    column_a: int = Field(alias="a")
+    column_b: int = Field(alias="b")
+
+
+@pytest.fixture
+async def items(db):
+    """An empty ``public.items``."""
+    from tai42_mcp_dynamic_postgres.database.connection import cursor
+
+    async with cursor() as cur:
+        await cur.execute("DROP TABLE IF EXISTS public.items")
+        await cur.execute("CREATE TABLE public.items (id serial PRIMARY KEY, name text, qty integer)")
+        await cur.connection.commit()
+
+
+async def test_insert_select_update_delete_roundtrip(items):
     from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.select import select_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.update import update_tmpl
 
-    ids = await insert_tmpl("public.items", ["name", "qty"], [("a", 1), ("b", 2)], pk_columns=["id"])
+    ids = await insert_tmpl("public.items", WRITTEN, [("a", 1), ("b", 2)], key=ItemKey)
     assert len(ids) == 2
 
-    rows = await select_tmpl("public.items", COLS, where=WhereFilter.model_validate({"name": {"eq": "a"}}))
+    rows = await select_tmpl(
+        "public.items", COLS, *row_arguments(where=WhereFilter.model_validate({"name": {"eq": "a"}}))
+    )
     assert [r["qty"] for r in rows] == [1]
 
     updated = await update_tmpl(
         "public.items",
         COLS,
+        WRITTEN,
         ItemUpdate(qty=9),
         where=WhereFilter.model_validate({"name": {"eq": "a"}}),
     )
     assert updated == 1
 
-    rows = await select_tmpl("public.items", COLS, where=WhereFilter.model_validate({"qty": {"gte": 5}}))
+    rows = await select_tmpl(
+        "public.items", COLS, *row_arguments(where=WhereFilter.model_validate({"qty": {"gte": 5}}))
+    )
     assert [r["name"] for r in rows] == ["a"]
 
     deleted = await delete_tmpl("public.items", COLS, where=WhereFilter.model_validate({"name": {"eq": "b"}}))
     assert deleted == 1
 
-    remaining = await select_tmpl("public.items", COLS)
+    remaining = await select_tmpl("public.items", COLS, *row_arguments())
     assert len(remaining) == 1
 
 
-async def test_select_limit_and_offset(db):
+async def test_select_limit_and_offset(items):
     from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.select import select_tmpl
 
-    await insert_tmpl("public.items", ["name", "qty"], [("a", 1), ("b", 2), ("c", 3)], pk_columns=["id"])
+    await insert_tmpl("public.items", WRITTEN, [("a", 1), ("b", 2), ("c", 3)], key=ItemKey)
     ordered = [OrderByItem(field="qty", direction="ASC")]
-    page = await select_tmpl("public.items", COLS, order_by=ordered, limit=1, offset=1)
+    page = await select_tmpl("public.items", COLS, *row_arguments(order_by=ordered, limit=1, offset=1))
     assert [r["qty"] for r in page] == [2]
 
 
-async def test_unfiltered_update_blocked_by_default(db):
+async def test_unfiltered_update_blocked_by_default(items):
     from tai42_mcp_dynamic_postgres.gen.templates.update import update_tmpl
 
     with pytest.raises(ValueError, match="without a WHERE filter"):
-        await update_tmpl("public.items", COLS, ItemUpdate(qty=0))
+        await update_tmpl("public.items", COLS, WRITTEN, ItemUpdate(qty=0))
 
 
-async def test_unfiltered_delete_blocked_by_default(db):
+async def test_unfiltered_delete_blocked_by_default(items):
     from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
 
     with pytest.raises(ValueError, match="without a WHERE filter"):
         await delete_tmpl("public.items", COLS)
 
 
-async def test_unfiltered_delete_allowed_with_flag(db):
+async def test_unfiltered_delete_allowed_with_flag(items):
     from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
-    await insert_tmpl("public.items", ["name", "qty"], [("x", 1), ("y", 2)], pk_columns=["id"])
+    await insert_tmpl("public.items", WRITTEN, [("x", 1), ("y", 2)], key=ItemKey)
     deleted = await delete_tmpl("public.items", COLS, allow_unfiltered=True)
     assert deleted >= 2
 
 
-async def test_unfiltered_update_allowed_with_flag(db):
+async def test_unfiltered_update_allowed_with_flag(items):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.update import update_tmpl
 
-    await insert_tmpl("public.items", ["name", "qty"], [("a", 1), ("b", 2)], pk_columns=["id"])
-    updated = await update_tmpl("public.items", COLS, ItemUpdate(qty=0), allow_unfiltered=True)
+    await insert_tmpl("public.items", WRITTEN, [("a", 1), ("b", 2)], key=ItemKey)
+    updated = await update_tmpl("public.items", COLS, WRITTEN, ItemUpdate(qty=0), allow_unfiltered=True)
     assert updated >= 2
 
 
@@ -145,10 +141,8 @@ async def test_insert_default_column_applies_db_default(db):
 
     # n omitted (not in the provided set) with a DB default -> the default (7)
     # is applied, not NULL.
-    await insert_tmpl(
-        "public.defs", ["n"], [(None,)], default_columns=["n"], pk_columns=["id"], provided_fields=[set()]
-    )
-    rows = await select_tmpl("public.defs", ["id", "n"])
+    await insert_tmpl("public.defs", N, [(None,)], default_columns=["n"], key=ItemKey, provided_fields=[set()])
+    rows = await select_tmpl("public.defs", ID | N, *row_arguments())
     assert [r["n"] for r in rows] == [7]
 
 
@@ -164,15 +158,13 @@ async def test_insert_explicit_null_overrides_default(db):
 
     # n explicitly sent as None (in the provided set) -> NULL is written, even
     # though the column has a DB default. Omitting n applies the default (7).
-    await insert_tmpl(
-        "public.defs_null", ["n"], [(None,)], default_columns=["n"], pk_columns=["id"], provided_fields=[{"n"}]
-    )
-    await insert_tmpl(
-        "public.defs_null", ["n"], [(None,)], default_columns=["n"], pk_columns=["id"], provided_fields=[set()]
-    )
+    await insert_tmpl("public.defs_null", N, [(None,)], default_columns=["n"], key=ItemKey, provided_fields=[{"n"}])
+    await insert_tmpl("public.defs_null", N, [(None,)], default_columns=["n"], key=ItemKey, provided_fields=[set()])
     from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
 
-    rows = await select_tmpl("public.defs_null", ["id", "n"], order_by=[OrderByItem(field="id", direction="ASC")])
+    rows = await select_tmpl(
+        "public.defs_null", ID | N, *row_arguments(order_by=[OrderByItem(field="id", direction="ASC")])
+    )
     assert [r["n"] for r in rows] == [None, 7]
 
 
@@ -187,17 +179,18 @@ async def test_update_explicit_null_sets_null(db):
         await cur.execute("CREATE TABLE public.upd_null (id serial PRIMARY KEY, name text, qty integer)")
         await cur.connection.commit()
 
-    ids = await insert_tmpl("public.upd_null", ["name", "qty"], [("a", 5)], pk_columns=["id"])
+    ids = await insert_tmpl("public.upd_null", WRITTEN, [("a", 5)], key=ItemKey)
 
     # Explicit null -> SET name = NULL; qty omitted -> left unchanged (still 5).
     updated = await update_tmpl(
         "public.upd_null",
-        ["id", "name", "qty"],
+        COLS,
+        WRITTEN,
         ItemUpdate(name=None),
-        where=WhereFilter.model_validate({"id": {"eq": ids[0]}}),
+        where=WhereFilter.model_validate({"id": {"eq": ids[0].column_id}}),
     )
     assert updated == 1
-    rows = await select_tmpl("public.upd_null", ["id", "name", "qty"])
+    rows = await select_tmpl("public.upd_null", COLS, *row_arguments())
     assert rows[0]["name"] is None
     assert rows[0]["qty"] == 5
 
@@ -212,14 +205,15 @@ async def test_select_does_not_fetch_ignored_columns(db):
         await cur.execute("CREATE TABLE public.secrets (id serial PRIMARY KEY, name text, secret text)")
         await cur.connection.commit()
 
-    await insert_tmpl("public.secrets", ["name", "secret"], [("a", "hidden")], pk_columns=["id"])
+    columns = {"name": ColumnValue(str), "secret": ColumnValue(str)}
+    await insert_tmpl("public.secrets", columns, [("a", "hidden")], key=ItemKey)
 
     # "secret" stays filterable via the allowlist, but is excluded from the SQL
     # projection, so the returned rows never carry it.
     rows = await select_tmpl(
         "public.secrets",
-        ["id", "name", "secret"],
-        where=WhereFilter.model_validate({"secret": {"eq": "hidden"}}),
+        ID | columns,
+        *row_arguments(where=WhereFilter.model_validate({"secret": {"eq": "hidden"}})),
         select_columns=["id", "name"],
     )
     assert len(rows) == 1
@@ -250,9 +244,17 @@ async def test_native_types_roundtrip(db):
         tags: list[str] | None = None
 
     the_uid = uuid.uuid4()
+    columns = {
+        "uid": ColumnValue(uuid.UUID),
+        "ts": ColumnValue(datetime.datetime),
+        "d": ColumnValue(datetime.date),
+        "amount": ColumnValue(Decimal),
+        "meta": ColumnValue(object, "json"),
+        "tags": ColumnValue(list[str]),
+    }
     await insert_tmpl(
         "public.natives",
-        ["uid", "ts", "d", "amount", "meta", "tags"],
+        columns,
         [
             (
                 the_uid,
@@ -263,11 +265,9 @@ async def test_native_types_roundtrip(db):
                 ["x", "y"],
             )
         ],
-        json_columns=["meta"],
-        pk_columns=["id"],
+        key=ItemKey,
     )
-    cols = ["id", "uid", "ts", "d", "amount", "meta", "tags"]
-    rows = await select_tmpl("public.natives", cols, model=Native)
+    rows = await select_tmpl("public.natives", ID | columns, *row_arguments(model=Native))
     assert len(rows) == 1
     row = rows[0]
     # Native objects flow through: pydantic accepts them without str coercion.
@@ -288,13 +288,13 @@ async def test_insert_on_conflict_do_nothing(db):
         await cur.execute("CREATE TABLE public.uniq (id serial PRIMARY KEY, code text UNIQUE)")
         await cur.connection.commit()
 
-    await insert_tmpl("public.uniq", ["code"], [("x",)], pk_columns=["id"])
+    await insert_tmpl("public.uniq", {"code": ColumnValue(str)}, [("x",)], key=ItemKey)
     # Conflicting row is skipped (no id returned) instead of raising.
-    ids = await insert_tmpl("public.uniq", ["code"], [("x",)], raise_on_conflict=False, pk_columns=["id"])
+    ids = await insert_tmpl("public.uniq", {"code": ColumnValue(str)}, [("x",)], raise_on_conflict=False, key=ItemKey)
     assert ids == []
 
 
-async def test_insert_composite_pk_returns_tuples(db):
+async def test_insert_returns_a_composite_key_as_one_row(db):
     from tai42_mcp_dynamic_postgres.database.connection import cursor
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
@@ -303,8 +303,9 @@ async def test_insert_composite_pk_returns_tuples(db):
         await cur.execute("CREATE TABLE public.pair (a integer, b integer, note text, PRIMARY KEY (a, b))")
         await cur.connection.commit()
 
-    result = await insert_tmpl("public.pair", ["a", "b", "note"], [(1, 2, "x")], pk_columns=["a", "b"])
-    assert result == [[1, 2]]
+    columns = {"a": ColumnValue(int), "b": ColumnValue(int), "note": ColumnValue(str)}
+    result = await insert_tmpl("public.pair", columns, [(1, 2, "x")], key=PairKey)
+    assert [(key.column_a, key.column_b) for key in result] == [(1, 2)]
 
 
 async def test_introspect_schema_structured(db):
@@ -326,9 +327,9 @@ async def test_introspect_schema_structured(db):
 
     child = tables["public.child"]
     by_name = {c.name: c for c in child.columns}
-    assert by_name["tags"].python_type == "Optional[List[str]]"
-    # vector(3) -> the type modifier is stripped, mapped to List[float].
-    assert by_name["embedding"].python_type == "Optional[List[float]]"
+    assert by_name["tags"].python_type == "Optional[Array[str]]"
+    # vector(3) -> the type modifier is stripped, mapped to a list of floats.
+    assert by_name["embedding"].python_type == "Optional[Given[List[Given[float]]]]"
     assert child.primary_key == []
 
     parent = tables["public.parent"]
@@ -356,7 +357,7 @@ async def test_enum_and_view_generation(db):
     moods = tables["public.moods"]
     by_name = {c.name: c for c in moods.columns}
     # Enum column maps to str; generation does not abort.
-    assert by_name["feeling"].python_type == "Optional[str]"
+    assert by_name["feeling"].python_type == "Optional[Given[str]]"
 
     view = tables["public.mood_view"]
     assert view.kind == "v"
@@ -385,14 +386,13 @@ async def test_select_joined_runtime(db):
     ]
     from_parts = ["public", "authors"]
     joins = [(["public", "books"], [(["public", "authors", "id"], ["public", "books", "author_id"])])]
-    column_map = {"public_authors_name": "public.authors.name", "public_books_title": "public.books.title"}
 
     rows = await select_joined_tmpl(
         select_items,
+        {alias: ColumnValue(str) for _, alias in select_items},
         from_parts,
         joins,
-        column_map,
-        where=WhereFilter.model_validate({"public_authors_name": {"eq": "Ann"}}),
+        *row_arguments(where=WhereFilter.model_validate({"public_authors_name": {"eq": "Ann"}})),
     )
     assert rows == [{"public_authors_name": "Ann", "public_books_title": "B1"}]
 
@@ -410,11 +410,13 @@ async def test_knn_filter_runtime(db):
     where = WhereFilter.model_validate(
         {"embedding": {"knn": {"query": [1.0, 0.0, 0.0], "distance": "l2", "threshold": 0.5}}}
     )
-    rows = await select_tmpl("public.vecs", ["id", "embedding"], where=where)
+    rows = await select_tmpl(
+        "public.vecs", ID | {"embedding": ColumnValue(list[float], "vector")}, *row_arguments(where=where)
+    )
     assert [r["id"] for r in rows] == [1]
 
 
-async def test_server_starts_and_serves_generated_tools(db):
+async def test_server_starts_and_serves_generated_tools(items):
     # End-to-end FastMCP v3 startup: generate tools, run the app in-memory
     # (exercising the lifespan / pool open+close), then list and call a tool.
     from fastmcp import Client

@@ -14,8 +14,8 @@ RUN pip install --upgrade pip && pip install .
 # Set environment variables (override via command line or docker-compose)
 ENV PYTHONUNBUFFERED=1
 
-# Run as an unprivileged user rather than root.
-RUN adduser --system --no-create-home app
+# Run as an unprivileged user rather than root. Its home holds the generated tool files.
+RUN useradd --system --create-home app
 USER app
 
 # Default command (can be overridden)

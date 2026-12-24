@@ -1,10 +1,14 @@
 """Build parameterized SQL WHERE clauses from :class:`WhereFilter` payloads."""
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from psycopg import sql
+from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue, ColumnValues, ValueForm
 from tai42_mcp_dynamic_postgres.gen.filters.models import FilterOp, LogicalFilter, WhereFilter
+from tai42_mcp_dynamic_postgres.gen.joins import SelectItem
 from tai42_mcp_dynamic_postgres.gen.vector import KNN_OPS, vector_literal
 
 # Comparison operators that map directly to `<column> <op> %s`. Values are
@@ -22,36 +26,76 @@ _COMPARISON_OPS: Dict[str, sql.SQL] = {
     "not_ilike": sql.SQL("NOT ILIKE"),
 }
 
-# A resolver maps an agent-facing field name to the SQL identifier it is allowed
+_EMPTY_FILTER = (
+    "The provided `where` filter is empty, or holds an empty AND, OR or NOT: that part resolves to no predicate. "
+    "Give each part a real condition, or leave it out. Omit `where` entirely to match all rows."
+)
+
+_NULL_NOT_COMPARED = (
+    'A null value is not compared; to match empty or filled fields use {"is_null": true} or {"is_null": false}.'
+)
+
+
+# ``json`` has neither a comparison nor an order.
+_COMPARED_AS: Dict[ValueForm, sql.SQL] = {"json": sql.SQL("::jsonb"), "json_array": sql.SQL("::jsonb[]")}
+
+
+class Column(NamedTuple):
+    """A column a statement may name."""
+
+    identifier: sql.Identifier
+    value: ColumnValue
+
+    @property
+    def comparable(self) -> sql.Composable:
+        """The column as a comparison or an order names it."""
+        form = self.value.form
+        return self.identifier + _COMPARED_AS[form] if form in _COMPARED_AS else self.identifier
+
+    def operand(self, value: Any) -> Any:
+        """Return ``value`` as it is bound beside :attr:`comparable`."""
+        return self.value.bind(value, Jsonb)
+
+
+# A resolver maps an agent-facing field name to the column it is allowed
 # to reference. A field absent from the resolver is rejected, so column names
 # never reach the query as raw, unescaped text.
-ColumnResolver = Dict[str, sql.Identifier]
+ColumnResolver = Dict[str, Column]
 
 
-def resolver_from_columns(columns: List[str]) -> ColumnResolver:
-    """Build a resolver for a single table from its unqualified column names."""
-    return {col: sql.Identifier(col) for col in columns}
+def resolver_from_columns(columns: ColumnValues) -> ColumnResolver:
+    """Build a resolver for a single table from its columns by their unqualified names."""
+    return {name: Column(sql.Identifier(name), value) for name, value in columns.items()}
 
 
-def resolver_from_column_map(column_map: Optional[Dict[str, str]]) -> ColumnResolver:
-    """Build a resolver for a join from an alias -> qualified-name map.
-
-    Qualified names are dotted (``schema.table.column``) and become multi-part
-    identifiers so each part is quoted independently.
-    """
-    if not column_map:
-        return {}
-    return {alias: sql.Identifier(*qualified.split(".")) for alias, qualified in column_map.items()}
+def resolver_from_select_items(select_items: Iterable[SelectItem], columns: ColumnValues) -> ColumnResolver:
+    """Build a resolver for a join from its select items. ``columns`` names each by its alias."""
+    return {alias: Column(sql.Identifier(*parts), columns[alias]) for parts, alias in select_items}
 
 
-def _resolve(field: str, resolver: ColumnResolver) -> sql.Identifier:
+def _resolve(field: str, resolver: ColumnResolver) -> Column:
     if field not in resolver:
         raise ValueError(f"Unknown filter field {field!r}. Allowed fields: {sorted(resolver)}")
     return resolver[field]
 
 
-def _render_condition(ident: sql.Identifier, condition: FilterOp, params: List[Any]) -> List[sql.Composable]:
+def _refusal(field: str, error: ValidationError) -> str:
+    """Return what is wrong with the value of the filter on ``field``, in the words of the column's type."""
+    details = error.errors()
+    reasons = "; ".join(dict.fromkeys(detail["msg"] for detail in details))
+    return f"The filter on {field!r} has the value {details[0]['input']!r}, which the column does not take: {reasons}"
+
+
+def _operands(field: str, column: Column, items: List[Any]) -> List[Any]:
+    """Return ``items`` as they are bound. A null among them would leave the list matching no row, or too few."""
+    if any(item is None for item in items):
+        raise ValueError(f"The filter on {field!r} holds a null in its list. {_NULL_NOT_COMPARED}")
+    return [column.operand(item) for item in items]
+
+
+def _render_condition(field: str, column: Column, condition: FilterOp, params: List[Any]) -> List[sql.Composable]:
     clauses: List[sql.Composable] = []
+    ident = column.comparable
     for operator, value in condition.model_dump(exclude_none=True, by_alias=True).items():
         if operator == "knn":
             knn = condition.knn
@@ -61,78 +105,82 @@ def _render_condition(ident: sql.Identifier, condition: FilterOp, params: List[A
             params.extend([vector_literal(knn.query), knn.threshold])
         elif operator in _COMPARISON_OPS:
             clauses.append(sql.SQL("{} {} %s").format(ident, _COMPARISON_OPS[operator]))
-            params.append(value)
+            params.append(column.operand(value))
         elif operator == "is_null":
             null_sql = sql.SQL("NULL") if value else sql.SQL("NOT NULL")
-            clauses.append(sql.SQL("{} IS {}").format(ident, null_sql))
+            clauses.append(sql.SQL("{} IS {}").format(column.identifier, null_sql))
         elif operator == "in":
             placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in value)
             clauses.append(sql.SQL("{} IN ({})").format(ident, placeholders))
-            params.extend(value)
+            params.extend(_operands(field, column, value))
         elif operator == "not_in":
             placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in value)
             clauses.append(sql.SQL("{} NOT IN ({})").format(ident, placeholders))
-            params.extend(value)
+            params.extend(_operands(field, column, value))
         elif operator == "between":
             clauses.append(sql.SQL("{} BETWEEN %s AND %s").format(ident))
-            params.extend(value)
+            params.extend(_operands(field, column, value))
         else:
             raise ValueError(f"Unsupported filter operator {operator!r}")
     return clauses
 
 
-def _build_logical(logical: LogicalFilter, resolver: ColumnResolver) -> Tuple[Optional[sql.Composable], List[Any]]:
+def _build_logical(logical: LogicalFilter, resolver: ColumnResolver) -> Tuple[sql.Composable, List[Any]]:
     """Render an AND/OR/NOT node, recursing into each subfilter via ``_build``.
 
     Each present combinator becomes a parenthesized group; the groups are ANDed
-    together. A combinator whose subfilters all resolve empty contributes nothing.
+    together. A null combinator is not used; an empty one raises.
     """
     params: List[Any] = []
     groups: List[sql.Composable] = []
 
     def add_group(joiner: sql.SQL, subfilters: List[WhereFilter]) -> None:
+        if not subfilters:
+            raise ValueError(_EMPTY_FILTER)
         parts: List[sql.Composable] = []
         for sub in subfilters:
             clause, sub_params = _build(sub, resolver)
             params.extend(sub_params)
-            if clause is not None:
-                parts.append(clause)
-        if parts:
-            groups.append(sql.SQL("({})").format(joiner.join(parts)))
+            parts.append(clause)
+        groups.append(sql.SQL("({})").format(joiner.join(parts)))
 
-    if logical.AND:
+    if logical.AND is not None:
         add_group(sql.SQL(" AND "), logical.AND)
-    if logical.OR:
+    if logical.OR is not None:
         add_group(sql.SQL(" OR "), logical.OR)
-    if logical.NOT:
+    if logical.NOT is not None:
         clause, sub_params = _build(logical.NOT, resolver)
         params.extend(sub_params)
-        if clause is not None:
-            groups.append(sql.SQL("(NOT ({}))").format(clause))
+        groups.append(sql.SQL("(NOT ({}))").format(clause))
 
     if not groups:
-        return None, params
+        raise ValueError(_EMPTY_FILTER)
     return sql.SQL(" AND ").join(groups), params
 
 
 def _build_field_conditions(
     field_map: Dict[str, FilterOp], resolver: ColumnResolver
-) -> Tuple[Optional[sql.Composable], List[Any]]:
+) -> Tuple[sql.Composable, List[Any]]:
     """Render a field -> condition map into ANDed comparison clauses."""
+    if not field_map:
+        raise ValueError(_EMPTY_FILTER)
     params: List[Any] = []
     clauses: List[sql.Composable] = []
     for field, condition in field_map.items():
-        ident = _resolve(field, resolver)
-        clauses.extend(_render_condition(ident, condition, params))
-    if not clauses:
-        return None, params
+        column = _resolve(field, resolver)
+        try:
+            rendered = _render_condition(field, column, condition, params)
+        except ValidationError as error:
+            raise ValueError(_refusal(field, error)) from error
+        if not rendered:
+            raise ValueError(
+                f"The filter on {field!r} compares with nothing: it has no operator with a value. {_NULL_NOT_COMPARED}"
+            )
+        clauses.extend(rendered)
     return sql.SQL(" AND ").join(clauses), params
 
 
-def _build(op: Optional[WhereFilter], resolver: ColumnResolver) -> Tuple[Optional[sql.Composable], List[Any]]:
-    if not op:
-        return None, []
-
+def _build(op: WhereFilter, resolver: ColumnResolver) -> Tuple[sql.Composable, List[Any]]:
     inner = op.root
     if isinstance(inner, LogicalFilter):
         return _build_logical(inner, resolver)
@@ -148,15 +196,9 @@ def build_where_clause(
     Column names are emitted only as quoted SQL identifiers drawn from
     ``resolver``; unknown fields raise. Values are always bound as parameters.
 
-    ``op is None`` (no ``where`` supplied) returns ``(None, [])``. A ``where``
-    that *was* supplied but resolves to no predicate (e.g. ``{}`` or
-    ``{"AND": []}``) raises, rather than silently dropping the WHERE clause and
-    matching every row.
+    ``op is None`` (no ``where`` supplied) returns ``(None, [])``. A filter, a
+    subfilter or a field's condition that resolves to no predicate (``{}``,
+    ``{"AND": []}``, ``{"name": {"eq": null}}``) raises: dropped, it would leave
+    the statement matching more rows than the filter names.
     """
-    clause, params = _build(op, resolver)
-    if op is not None and clause is None:
-        raise ValueError(
-            "The provided `where` filter is empty: it resolves to no predicate. "
-            "Omit `where` entirely to match all rows, or supply a real condition."
-        )
-    return clause, params
+    return (None, []) if op is None else _build(op, resolver)

@@ -1,38 +1,23 @@
 """Generator for ``select_joined`` tools over FK-related table groups."""
 
-from typing import Dict, Iterable, List, Optional, Tuple
+import logging
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk
+from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk, column_values_source
+from tai42_mcp_dynamic_postgres.gen.builders.select_text import SELECT_SIGNATURE, select_imports
+from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinStep, SelectItem
 from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
-from tai42_mcp_dynamic_postgres.gen.schema.introspect import ForeignKey, TableInfo
+from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
+
+_logger = logging.getLogger(__name__)
 
 _FUNC_PREFIX = "select_joined"
 
-# A single join predicate as (left_identifier_parts, right_identifier_parts),
-# e.g. (["public", "users", "org_id"], ["public", "orgs", "id"]).
-JoinCondition = Tuple[List[str], List[str]]
-# A join step as (join_table_parts, [conditions...]).
-JoinStep = Tuple[List[str], List[JoinCondition]]
-
-_IMPORTS = """# This file is auto-generated. Do not edit manually.
-
-import datetime
-import uuid
-from decimal import Decimal
-from typing import Any, Optional, List, Union
-from pydantic import BaseModel
-from tai42_mcp_dynamic_postgres.core.app import mcp_app
-from tai42_mcp_dynamic_postgres.gen.templates.select_joined import select_joined_tmpl
-from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
-from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
-
-"""
-
-_TOOL_TEMPLATE = '''
-@mcp_app.tool(tags={{"postgres"}})
-async def {func_name}(where: Optional[WhereFilter] = None, order_by: Optional[List[OrderByItem]] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> List[{model_name}]:
-    """
+_TOOL_TEMPLATE = (
+    SELECT_SIGNATURE
+    + '''    """
     Selects rows from joined tables: {tables_str}.
+    Joined on: {conditions_str}.
 
     Parameters:
         where: Optional filters to apply using `WhereFilter` on aliased columns (schema_table_column). For vector similarity (KNN), include in field filters like {{"aliased_vector": {{"knn": {{"query": [floats], "distance": "l2", "threshold": 0.5}}}}}}; this adds a distance-threshold predicate. To order results by distance, pass a KNN item in `order_by`. Combine with AND/OR as needed.
@@ -46,9 +31,9 @@ async def {func_name}(where: Optional[WhereFilter] = None, order_by: Optional[Li
 
     return await select_joined_tmpl(
         {select_items},
+        COLUMNS_{func_name},
         {from_parts},
         {joins},
-        {column_map},
         where,
         order_by,
         limit,
@@ -56,6 +41,12 @@ async def {func_name}(where: Optional[WhereFilter] = None, order_by: Optional[Li
         {model_name},
     )
 '''
+)
+
+
+def _described(conditions: List[JoinCondition]) -> str:
+    """Return a join predicate as text."""
+    return " and ".join(f"{'.'.join(left)} = {'.'.join(right)}" for left, right in conditions)
 
 
 class SelectJoinedGen(BaseGen):
@@ -67,7 +58,7 @@ class SelectJoinedGen(BaseGen):
         ignore_columns: Optional[List[str]] = None,
     ) -> None:
         """Configure the generator with the join groups and columns to exclude."""
-        super().__init__(_FUNC_PREFIX, _IMPORTS, _TOOL_TEMPLATE, ignore_columns)
+        super().__init__(_FUNC_PREFIX, select_imports(_FUNC_PREFIX), _TOOL_TEMPLATE, ignore_columns)
         self.join_groups = join_groups or []
 
     def tool_chunks(self, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> Iterable[Chunk]:
@@ -84,71 +75,77 @@ class SelectJoinedGen(BaseGen):
         one string, so two groups producing the same value emit colliding names.
         """
         for t in group:
-            if t not in tables:
-                raise ValueError(f"Table {t} not found in schema.")
+            if t not in tables or not tables[t].readable:
+                raise ValueError(
+                    f"--select-joined names {t!r}, which is no table the connected role may read. Tables are named "
+                    "with their schema, as in public.events."
+                )
         schema_name = tables[group[0]].schema
         table_names = "_".join(tables[g].name for g in group)
         return f"{schema_name}_{table_names}"
 
-    def find_join_condition(self, table_a: str, table_b: str, fks: List[ForeignKey]) -> Optional[List[JoinCondition]]:
-        """Return the FK join predicate between two tables, or None if none relates them."""
-        a_parts = table_a.split(".")
-        b_parts = table_b.split(".")
-        for fk_table, fk_cols, ref_table, ref_cols in fks:
-            if fk_table == table_a and ref_table == table_b:
-                return [([*a_parts, fc], [*b_parts, rc]) for fc, rc in zip(fk_cols, ref_cols, strict=True)]
-            if fk_table == table_b and ref_table == table_a:
-                return [([*b_parts, fc], [*a_parts, rc]) for fc, rc in zip(fk_cols, ref_cols, strict=True)]
-        return None
+    def join_conditions(self, table_a: str, table_b: str, fks: List[ForeignKey]) -> List[List[JoinCondition]]:
+        """Return the join predicate of each foreign key between two tables, in either direction."""
+        return [
+            [([*table.split("."), col], [*ref_table.split("."), ref]) for col, ref in zip(cols, ref_cols, strict=True)]
+            for table, cols, ref_table, ref_cols in fks
+            if (table, ref_table) in ((table_a, table_b), (table_b, table_a))
+        ]
 
     def _build_join_steps(self, group: List[str], fks: List[ForeignKey]) -> List[JoinStep]:
-        """Order the joins, binding each table to a previously-joined one by FK."""
+        """Order the joins, binding each table to the first previously-joined one a foreign key relates it to.
+
+        Of several keys between the two the first by constraint name is used; the
+        others are named in a warning.
+        """
         joins: List[JoinStep] = []
-        current_tables = [group[0]]
-        for t in group[1:]:
-            cond: Optional[List[JoinCondition]] = None
-            for prev in current_tables:
-                cond = self.find_join_condition(prev, t, fks)
-                if cond:
-                    break
-            if not cond:
-                raise ValueError(f"No foreign key relationship found to join {t} with any of {current_tables}")
-            joins.append((t.split("."), cond))
-            current_tables.append(t)
+        for position, t in enumerate(group[1:], start=1):
+            joined = group[:position]
+            found = next(filter(None, (self.join_conditions(prev, t, fks) for prev in joined)), None)
+            if not found:
+                raise ValueError(f"No foreign key relationship found to join {t} with any of {joined}")
+            used, *others = found
+            if others:
+                _logger.warning(
+                    "The joined select over %s joins %s on %s; it does not use the other foreign key between them: %s",
+                    ", ".join(group),
+                    t,
+                    _described(used),
+                    "; ".join(_described(other) for other in others),
+                )
+            joins.append((t.split("."), used))
         return joins
 
     def _collect_join_columns(
         self, group: List[str], tables: Dict[str, TableInfo]
-    ) -> Tuple[Dict[str, str], List[Tuple[List[str], str]], List[Tuple[str, str]]]:
+    ) -> Tuple[List[SelectItem], List[Tuple[str, ColumnInfo]]]:
         """Collect join columns under schema-qualified aliases.
 
         Aliasing keeps equal table names in different schemas (s1.users,
-        s2.users) from colliding. Returns ``(column_map, select_items,
-        model_columns)``; non-base-table columns are made Optional because an
-        outer join can leave them null.
+        s2.users) from colliding. Returns ``(select_items, columns)``,
+        the columns by their alias; non-base-table columns are made Optional
+        because an outer join can leave them null.
         """
-        column_map: Dict[str, str] = {}
-        select_items: List[Tuple[List[str], str]] = []
-        model_columns: List[Tuple[str, str]] = []
+        aliases: Set[str] = set()
+        select_items: List[SelectItem] = []
+        columns: List[Tuple[str, ColumnInfo]] = []
         base_table = group[0]
         for t in group:
-            if t not in tables:
-                raise ValueError(f"Table {t} not found in schema.")
             table_info = tables[t]
             parts = t.split(".")
-            for col in table_info.columns:
+            for col in table_info.readable:
                 if col.name in self.ignore_columns:
                     continue
                 alias = f"{table_info.schema}_{table_info.name}_{col.name}"
-                if alias in column_map:
+                if alias in aliases:
                     raise ValueError(f"Join alias collision on {alias!r}; column selections are ambiguous.")
-                column_map[alias] = f"{t}.{col.name}"
+                aliases.add(alias)
                 select_items.append(([*parts, col.name], alias))
                 typ = col.python_type
                 if t != base_table and not typ.startswith("Optional["):
                     typ = f"Optional[{typ}]"
-                model_columns.append((alias, typ))
-        return column_map, select_items, model_columns
+                columns.append((alias, col._replace(python_type=typ)))
+        return select_items, columns
 
     def generate_join_tool(
         self, group: List[str], tables: Dict[str, TableInfo], fks: List[ForeignKey]
@@ -157,8 +154,9 @@ class SelectJoinedGen(BaseGen):
         if len(group) < 2:
             raise ValueError("Join group must have at least two tables.")
 
+        joined_group = self.joined_group_name(group, tables)
         joins = self._build_join_steps(group, fks)
-        column_map, select_items, model_columns = self._collect_join_columns(group, tables)
+        select_items, columns = self._collect_join_columns(group, tables)
 
         # All projected columns ignored -> empty SELECT and empty Row model, so the
         # tool would raise on every call. Skip rather than register a dead tool.
@@ -166,17 +164,19 @@ class SelectJoinedGen(BaseGen):
             return None
 
         from_parts = group[0].split(".")
-        joined_group = self.joined_group_name(group, tables)
-        model_name, model_code = sql_columns_to_pydantic_model(self.prefix, joined_group, model_columns)
+        model_name, model_code = sql_columns_to_pydantic_model(
+            self.prefix, joined_group, [(alias, col.python_type) for alias, col in columns]
+        )
 
         tool_code = self.template.format(
             func_name=self.func_name(joined_group),
             model_name=model_name,
             tables_str=", ".join(group),
+            conditions_str=", ".join(_described(conditions) for _, conditions in joins),
             select_items=repr(select_items),
+            columns=column_values_source(columns),
             from_parts=repr(from_parts),
             joins=repr(joins),
-            column_map=repr(column_map),
         )
 
         return model_code, tool_code

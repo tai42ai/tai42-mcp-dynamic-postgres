@@ -64,6 +64,7 @@ def test_build_conninfo_includes_statement_timeout():
     info = _build_conninfo()
     assert "dbname=" in info
     assert "statement_timeout=30000" in info
+    assert "datestyle=ISO" in info
     # The secret password value is included in the conninfo but never logged.
     assert "test_password" in info
 

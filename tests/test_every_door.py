@@ -14,7 +14,7 @@ from fastmcp.exceptions import ToolError
 
 from baseline import BASELINES, differences, numbered
 from package_source import source_modules
-from schema_builders import col, schema, table
+from schema_builders import col, column_row, schema, table
 from tai42_mcp_dynamic_postgres.core import app
 from tai42_mcp_dynamic_postgres.database import connection
 from tai42_mcp_dynamic_postgres.gen import loader
@@ -30,6 +30,24 @@ FOREIGN_KEYS = [("public.users", ["org_id"], "public.orgs", ["id"])]
 
 # A value for each required tool parameter.
 ARGUMENTS = {"data": {"name": "x"}, "params": [{"id": 1, "name": "x", "org_id": 1}]}
+
+# The error handlers that are right to go on, each with its reason.
+GOES_ON_BY_DESIGN = {
+    "cli/main.py main: except KeyboardInterrupt: os._exit(INTERRUPTED)": (
+        "It does not go on: the process ends there, with the exit code of an interrupt."
+    ),
+    "database/connection.py get_async_connection: except Exception: "
+    "logger.exception('Failed to reset autocommit before returning connection to the pool')": (
+        "The reset fails only on a connection that is broken or still busy, and the pool discards either when it is "
+        "returned. The read is over by then; raising would hide the read's own error and skip the return."
+    ),
+    "database/text_types.py load: except DataError: return super().load(data)": (
+        "Nothing is lost: the caller gets the value whole, as PostgreSQL's text, and the field's type names that text."
+    ),
+    "gen/schema/column_types.py _not_a_number: except ValueError: return value": (
+        "The error is the answer: the text is no number, and the column's type then takes or refuses it."
+    ),
+}
 
 
 class Database:
@@ -139,14 +157,15 @@ async def test_every_readonly_tool_runs_one_select(server, database):
 
 async def test_every_name_introspection_returns_is_a_safe_identifier(database):
     columns = [
-        ("app", "users", "r", "id", "integer", True, True),
-        ("app", "users", "r", "team", "integer", False, False),
+        column_row("app", "users", "id", "integer", notnull=True, has_default=True),
+        column_row("app", "users", "team", "integer"),
+        column_row("shared", "teams", "code", "integer"),
         # In no key: only the column rows carry the names of this table.
-        ("audit", "entries", "r", "note", "text", False, False),
+        column_row("audit", "entries", "note", "text"),
     ]
     keys = [("app", "users", "id")]
     foreign_keys = [("users_team", "app", "users", "team", "shared", "teams", "code")]
-    catalog = [[], columns, keys, foreign_keys]
+    catalog = [columns, keys, foreign_keys]
 
     database.rows = list(catalog)
     tables, relations = await introspect_schema()
@@ -310,10 +329,12 @@ def test_an_error_that_does_not_surface_is_seen(source, swallowed):
     assert [entry for _, _, entry in handled_errors(ast.parse(source))] == [swallowed]
 
 
-def test_every_error_handler_surfaces_the_error(request):
+def test_every_error_handler_surfaces_the_error_or_is_stated(request):
     doors = list(source_doors(handled_errors))
     assert doors
     swallowed = numbered((f"{place}: {text}", f"line {line}") for place, line, text in doors if text is not None)
+    assert GOES_ON_BY_DESIGN.keys() - swallowed.keys() == set(), "stated, but it stands no more"
+    swallowed = {entry: place for entry, place in swallowed.items() if entry not in GOES_ON_BY_DESIGN}
     baseline = BASELINES / "swallowed_errors.txt"
     problems = differences(swallowed, baseline, update=request.config.getoption("update_baseline"))
     assert not problems, "\n".join(problems)

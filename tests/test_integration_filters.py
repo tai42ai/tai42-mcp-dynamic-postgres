@@ -1,0 +1,123 @@
+"""What a filter reaches in a real PostgreSQL, through the generated tools."""
+
+import pytest
+from fastmcp.exceptions import ToolError
+
+from served_tools import run_sql, served
+
+pytestmark = pytest.mark.integration
+
+
+async def test_a_null_comparison_deletes_nothing(db):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.kept",
+        "CREATE TABLE public.kept (tenant int, closed timestamptz)",
+        "INSERT INTO public.kept VALUES (1, NULL), (1, now()), (2, NULL)",
+    )
+    async with served() as call:
+        with pytest.raises(ToolError, match="is_null"):
+            await call("delete_public_kept", where={"tenant": {"eq": 1}, "closed": {"eq": None}})
+        for operators in ({"in": [1, None]}, {"not_in": [1, None]}, {"between": [None, 3]}):
+            for tool in ("select_public_kept", "delete_public_kept"):
+                with pytest.raises(ToolError, match=r"'tenant' holds a null in its list.*is_null"):
+                    await call(tool, where={"tenant": operators})
+        assert len(await call("select_public_kept")) == 3
+        where = {"tenant": {"eq": 1}, "closed": {"is_null": True}}
+        assert await call("delete_public_kept", where=where) == 1
+
+
+@pytest.mark.parametrize("sql_type", ["json", "jsonb"])
+async def test_a_json_column_is_filtered_by_value(db, sql_type):
+    values = [{"k": 1}, "x", "1", 1, [1, 2], True]
+    await run_sql(
+        "DROP TABLE IF EXISTS public.docs",
+        f"CREATE TABLE public.docs (id serial PRIMARY KEY, meta {sql_type}, tags {sql_type}[])",
+    )
+    async with served(select_joined=None) as call:
+        await call("insert_public_docs", params=[{"meta": value, "tags": [value]} for value in values])
+
+        async def matching(field, **operators):
+            return [row["id"] for row in await call("select_public_docs", where={field: operators})]
+
+        for position, value in enumerate(values, start=1):
+            assert await matching("meta", eq=value) == [position]
+            assert await matching("tags", eq=[value]) == [position]
+        assert await matching("meta", ne={"k": 1}) == [2, 3, 4, 5, 6]
+        assert await matching("meta", **{"in": [{"k": 1}, "x"]}) == [1, 2]
+        assert await matching("meta", not_in=[{"k": 1}, "x"]) == [3, 4, 5, 6]
+        assert await call("update_public_docs", data={"meta": 2}, where={"meta": {"eq": {"k": 1}}}) == 1
+        assert await call("delete_public_docs", where={"meta": {"eq": "x"}}) == 1
+
+
+async def test_a_json_column_that_holds_what_jsonb_cannot_is_asked_whether_it_is_null(db):
+    await run_sql("DROP TABLE IF EXISTS public.docs", "CREATE TABLE public.docs (id serial PRIMARY KEY, meta json)")
+    async with served() as call:
+        await call("insert_public_docs", params=[{"meta": "x\0y"}, {"meta": None}])
+        rows = await call("select_public_docs", where={"meta": {"is_null": False}})
+        assert rows == [{"id": 1, "meta": "x\0y"}]
+        assert await call("delete_public_docs", where={"meta": {"is_null": True}}) == 1
+
+
+async def test_a_numeric_is_matched_whole_by_a_string_and_by_the_number_json_carries(db):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.sums",
+        "CREATE TABLE public.sums (n numeric(20,4))",
+        "INSERT INTO public.sums VALUES (1234567890123.4567), (1234567890123.4568)",
+    )
+    low, high = {"n": "1234567890123.4567"}, {"n": "1234567890123.4568"}
+    async with served() as call:
+        for operators, row in (
+            ({"eq": low["n"]}, low),
+            ({"in": [low["n"]]}, low),
+            ({"eq": high["n"]}, high),
+            # The double nearest to the number written is the one of the other row.
+            ({"eq": 1234567890123.4567}, high),
+            ({"between": [1234567890123.4567, 1234567890123.4567]}, high),
+        ):
+            assert await call("select_public_sums", where={"n": operators}) == [row], operators
+        assert await call("delete_public_sums", where={"n": {"eq": 1234567890123.4567}}) == 1
+        assert await call("select_public_sums") == [low]
+
+
+async def test_a_json_column_of_a_joined_table_is_filtered_by_value(db):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.line, public.head",
+        "CREATE TABLE public.head (id int PRIMARY KEY, meta jsonb)",
+        "CREATE TABLE public.line (id int PRIMARY KEY, head_id int REFERENCES public.head, note text)",
+        """INSERT INTO public.head VALUES (1, '{"k": 1}'), (2, '"x"')""",
+        "INSERT INTO public.line VALUES (1, 1, 'a'), (2, 2, 'b')",
+    )
+    async with served(select_joined=[["public.line", "public.head"]]) as call:
+        tool = "select_joined_public_line_head"
+        assert "public.line.head_id = public.head.id" in call.tools[tool].description
+        (row,) = await call(tool, where={"public_head_meta": {"eq": {"k": 1}}})
+        assert row["public_line_note"] == "a"
+
+
+async def test_a_joined_column_whose_name_is_longer_than_postgresql_takes_keeps_its_value(db):
+    # The two fields of the joined table are the same in the 63 bytes PostgreSQL keeps of a name.
+    table, column = "quarterly_membership_statement_records", "delivery_channel_of_the_"
+    await run_sql(
+        f"DROP TABLE IF EXISTS public.payer, public.{table}",
+        f"CREATE TABLE public.{table} (id int PRIMARY KEY, {column}first text NOT NULL, {column}second text NOT NULL)",
+        f"CREATE TABLE public.payer (id int PRIMARY KEY, statement int REFERENCES public.{table})",
+    )
+    first, second = (f"public_{table}_{column}{which}" for which in ("first", "second"))
+    async with served(select_joined=[["public.payer", f"public.{table}"], [f"public.{table}", "public.payer"]]) as call:
+        await call(f"insert_public_{table}", params=[{"id": 1, f"{column}first": "mail", f"{column}second": "phone"}])
+        await call("insert_public_payer", params=[{"id": 7, "statement": 1}])
+        for tool in (f"select_joined_public_payer_{table}", f"select_joined_public_{table}_payer"):
+            (row,) = await call(tool, where={second: {"eq": "phone"}}, order_by=[{"field": first}])
+            assert (row[first], row[second], row["public_payer_id"]) == ("mail", "phone", 7)
+
+
+async def test_a_knn_order_runs_in_the_direction_of_its_item(db):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.points",
+        "CREATE TABLE public.points (id int PRIMARY KEY, at vector(2))",
+        "INSERT INTO public.points VALUES (1, '[1,0]'), (2, '[5,0]')",
+    )
+    async with served() as call:
+        for direction, first in (("ASC", 1), ("DESC", 2)):
+            order = [{"field": "at", "direction": direction, "knn": {"query": [0, 0]}}]
+            assert (await call("select_public_points", order_by=order))[0]["id"] == first

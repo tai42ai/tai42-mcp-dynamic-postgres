@@ -2,6 +2,8 @@ name: commitlint
 
 on:
   pull_request:
+    # `edited` lints a title that was changed after the last push.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
