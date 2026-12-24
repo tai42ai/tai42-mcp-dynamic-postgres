@@ -61,7 +61,7 @@ async def test_insert_select_update_delete_roundtrip(items):
     from tai42_mcp_dynamic_postgres.gen.templates.update import update_tmpl
 
     ids = await insert_tmpl(
-        "public.items", WRITTEN, [given_row(name="a", qty=1), given_row(name="b", qty=2)], key=ItemKey
+        "public.items", WRITTEN, [given_row(WRITTEN, name="a", qty=1), given_row(WRITTEN, name="b", qty=2)], key=ItemKey
     )
     assert len(ids) == 2
 
@@ -99,7 +99,7 @@ async def test_select_limit_and_offset(items):
     await insert_tmpl(
         "public.items",
         WRITTEN,
-        [given_row(name="a", qty=1), given_row(name="b", qty=2), given_row(name="c", qty=3)],
+        [given_row(WRITTEN, name="a", qty=1), given_row(WRITTEN, name="b", qty=2), given_row(WRITTEN, name="c", qty=3)],
         key=ItemKey,
     )
     ordered = [OrderByItem(field="qty", direction="ASC")]
@@ -125,7 +125,9 @@ async def test_unfiltered_delete_allowed_with_flag(items):
     from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
-    await insert_tmpl("public.items", WRITTEN, [given_row(name="x", qty=1), given_row(name="y", qty=2)], key=ItemKey)
+    await insert_tmpl(
+        "public.items", WRITTEN, [given_row(WRITTEN, name="x", qty=1), given_row(WRITTEN, name="y", qty=2)], key=ItemKey
+    )
     deleted = await delete_tmpl("public.items", COLS, allow_unfiltered=True)
     assert deleted >= 2
 
@@ -134,7 +136,9 @@ async def test_unfiltered_update_allowed_with_flag(items):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
     from tai42_mcp_dynamic_postgres.gen.templates.update import update_tmpl
 
-    await insert_tmpl("public.items", WRITTEN, [given_row(name="a", qty=1), given_row(name="b", qty=2)], key=ItemKey)
+    await insert_tmpl(
+        "public.items", WRITTEN, [given_row(WRITTEN, name="a", qty=1), given_row(WRITTEN, name="b", qty=2)], key=ItemKey
+    )
     updated = await update_tmpl("public.items", COLS, WRITTEN, ItemUpdate(qty=0), allow_unfiltered=True)
     assert updated >= 2
 
@@ -150,7 +154,7 @@ async def test_insert_default_column_applies_db_default(db):
         await cur.connection.commit()
 
     # n omitted -> its default (7) is applied, not NULL.
-    await insert_tmpl("public.defs", N, [given_row("n")], key=ItemKey)
+    await insert_tmpl("public.defs", N, [given_row(N)], key=ItemKey)
     rows = await select_tmpl("public.defs", ID | N, *row_arguments())
     assert [r["n"] for r in rows] == [7]
 
@@ -167,8 +171,8 @@ async def test_insert_explicit_null_overrides_default(db):
 
     # n explicitly sent as None -> NULL is written, even though the column has a
     # DB default. Omitting n applies the default (7).
-    await insert_tmpl("public.defs_null", N, [given_row(n=None)], key=ItemKey)
-    await insert_tmpl("public.defs_null", N, [given_row("n")], key=ItemKey)
+    await insert_tmpl("public.defs_null", N, [given_row(N, n=None)], key=ItemKey)
+    await insert_tmpl("public.defs_null", N, [given_row(N)], key=ItemKey)
     from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
 
     rows = await select_tmpl(
@@ -188,7 +192,7 @@ async def test_update_explicit_null_sets_null(db):
         await cur.execute("CREATE TABLE public.upd_null (id serial PRIMARY KEY, name text, qty integer)")
         await cur.connection.commit()
 
-    ids = await insert_tmpl("public.upd_null", WRITTEN, [given_row(name="a", qty=5)], key=ItemKey)
+    ids = await insert_tmpl("public.upd_null", WRITTEN, [given_row(WRITTEN, name="a", qty=5)], key=ItemKey)
 
     # Explicit null -> SET name = NULL; qty omitted -> left unchanged (still 5).
     updated = await update_tmpl(
@@ -215,7 +219,7 @@ async def test_select_does_not_fetch_ignored_columns(db):
         await cur.connection.commit()
 
     columns = {"name": ColumnValue(str), "secret": ColumnValue(str)}
-    await insert_tmpl("public.secrets", columns, [given_row(name="a", secret="hidden")], key=ItemKey)
+    await insert_tmpl("public.secrets", columns, [given_row(columns, name="a", secret="hidden")], key=ItemKey)
 
     # "secret" stays filterable via the allowlist, but is excluded from the SQL
     # projection, so the returned rows never carry it.
@@ -257,6 +261,7 @@ async def test_native_types_roundtrip(db):
         columns,
         [
             given_row(
+                columns,
                 uid=the_uid,
                 ts=datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc),
                 d=datetime.date(2024, 1, 2),
@@ -288,10 +293,11 @@ async def test_insert_on_conflict_do_nothing(db):
         await cur.execute("CREATE TABLE public.uniq (id serial PRIMARY KEY, code text UNIQUE)")
         await cur.connection.commit()
 
-    await insert_tmpl("public.uniq", {"code": ColumnValue(str)}, [given_row(code="x")], key=ItemKey)
+    columns = {"code": ColumnValue(str)}
+    await insert_tmpl("public.uniq", columns, [given_row(columns, code="x")], key=ItemKey)
     # Conflicting row is skipped (no id returned) instead of raising.
     ids = await insert_tmpl(
-        "public.uniq", {"code": ColumnValue(str)}, [given_row(code="x")], raise_on_conflict=False, key=ItemKey
+        "public.uniq", columns, [given_row(columns, code="x")], raise_on_conflict=False, key=ItemKey
     )
     assert ids == []
 
@@ -306,7 +312,7 @@ async def test_insert_returns_a_composite_key_as_one_row(db):
         await cur.connection.commit()
 
     columns = {"a": ColumnValue(int), "b": ColumnValue(int), "note": ColumnValue(str)}
-    result = await insert_tmpl("public.pair", columns, [given_row(a=1, b=2, note="x")], key=PairKey)
+    result = await insert_tmpl("public.pair", columns, [given_row(columns, a=1, b=2, note="x")], key=PairKey)
     assert [(key.column_a, key.column_b) for key in result] == [(1, 2)]
 
 

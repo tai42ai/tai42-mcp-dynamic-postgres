@@ -2,9 +2,9 @@
 
 from typing import Any
 
-from pydantic import create_model
+from pydantic import ConfigDict, create_model
 
 
-def given_row(*left_out, **values):
-    """Return a row whose caller gave ``values`` and none of the columns ``left_out``, which its model has too."""
-    return create_model("Row", **dict.fromkeys((*left_out, *values), (Any, None)))(**values)
+def given_row(columns, **values):
+    """Return a row with a field per column of ``columns`` and no other, whose caller gave ``values``."""
+    return create_model("Row", __config__=ConfigDict(extra="forbid"), **dict.fromkeys(columns, (Any, None)))(**values)

@@ -107,7 +107,7 @@ async def test_insert_exact_sql_and_params(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,), (2,)])
-    rows = [given_row(name="a", qty=1), given_row(name="b", qty=2)]
+    rows = [given_row(NAME | QTY, name="a", qty=1), given_row(NAME | QTY, name="b", qty=2)]
     result = await insert_tmpl("public.items", NAME | QTY, rows, key=ItemKey)
     assert rendered(cap) == ('INSERT INTO "public"."items" ("name", "qty") VALUES (%s, %s), (%s, %s)  RETURNING "id"')
     assert cap["params"] == ["a", "1", "b", "2"]
@@ -118,7 +118,8 @@ async def test_insert_writes_default_for_a_column_not_given_and_null_for_a_null_
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(5,), (6,)])
-    await insert_tmpl("public.t", ID | NAME, [given_row("id", name="a"), given_row(id=None, name="b")], key=ItemKey)
+    rows = [given_row(ID | NAME, name="a"), given_row(ID | NAME, id=None, name="b")]
+    await insert_tmpl("public.t", ID | NAME, rows, key=ItemKey)
     assert "VALUES (DEFAULT, %s), (%s, %s)" in rendered(cap)
     assert cap["params"] == ["a", None, "b"]
 
@@ -127,7 +128,7 @@ async def test_insert_binds_each_value_to_its_column_whatever_the_order_of_the_r
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.items", NAME | QTY, [given_row(qty=1, name="a")], key=ItemKey)
+    await insert_tmpl("public.items", NAME | QTY, [given_row(NAME | QTY, qty=1, name="a")], key=ItemKey)
     assert cap["params"] == ["a", "1"]
 
 
@@ -135,11 +136,13 @@ async def test_insert_json_column_wrapped_array_not_wrapped(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.d", {"meta": ColumnValue(Any, "json")}, [given_row(meta={"k": 1})], key=ItemKey)
+    columns = {"meta": ColumnValue(Any, "json")}
+    await insert_tmpl("public.d", columns, [given_row(columns, meta={"k": 1})], key=ItemKey)
     assert isinstance(cap["params"][0], Json)
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.d", {"tags": ColumnValue(list[str])}, [given_row(tags=["a", "b"])], key=ItemKey)
+    columns = {"tags": ColumnValue(list[str])}
+    await insert_tmpl("public.d", columns, [given_row(columns, tags=["a", "b"])], key=ItemKey)
     # An array is a list, which psycopg adapts (never JSON-wrapped).
     assert cap["params"] == [["a", "b"]]
 
@@ -149,7 +152,7 @@ async def test_insert_binds_a_null_of_a_json_column_as_sql_null_and_each_item_of
 
     cap = capture(rows=[(1,)])
     columns = {"meta": ColumnValue(Any, "json"), "tags": ColumnValue(list[Any], "json_array")}
-    await insert_tmpl("public.d", columns, [given_row(meta=None, tags=["1", None])])
+    await insert_tmpl("public.d", columns, [given_row(columns, meta=None, tags=["1", None])])
     meta, (item, null) = cap["params"]
     assert (meta, item.obj, null) == (None, "1", None)
 
@@ -158,7 +161,8 @@ async def test_insert_no_pk_returns_rowcount(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rowcount=3)
-    result = await insert_tmpl("public.log", {"msg": ColumnValue(str)}, [given_row(msg="x")], key=None)
+    columns = {"msg": ColumnValue(str)}
+    result = await insert_tmpl("public.log", columns, [given_row(columns, msg="x")], key=None)
     assert "RETURNING" not in rendered(cap)
     assert result == 3
 
@@ -168,7 +172,7 @@ async def test_insert_returns_a_composite_key_as_one_row(capture):
 
     cap = capture(rows=[(1, 2)])
     columns = {"a": ColumnValue(int), "b": ColumnValue(int)}
-    result = await insert_tmpl("public.link", columns, [given_row(a=1, b=2)], key=LinkKey)
+    result = await insert_tmpl("public.link", columns, [given_row(columns, a=1, b=2)], key=LinkKey)
     assert 'RETURNING "a", "b"' in rendered(cap)
     assert [(key.column_a, key.column_b) for key in result] == [(1, 2)]
 
@@ -186,7 +190,8 @@ async def test_insert_rogue_column_key_is_quoted(capture):
 
     cap = capture(rows=[(1,)])
     rogue = 'evil"; DROP TABLE x; --'
-    await insert_tmpl("public.t", {rogue: ColumnValue(int)}, [given_row(**{rogue: 2})], key=ItemKey)
+    columns = {rogue: ColumnValue(int)}
+    await insert_tmpl("public.t", columns, [given_row(columns, **{rogue: 2})], key=ItemKey)
     # The rogue name is emitted only as a quoted identifier (inner quote doubled).
     assert '"evil""; DROP TABLE x; --"' in rendered(cap)
 
