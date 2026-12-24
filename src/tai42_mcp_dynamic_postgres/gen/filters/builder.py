@@ -52,6 +52,14 @@ class Column(NamedTuple):
         form = self.value.form
         return self.identifier + _COMPARED_AS[form] if form in _COMPARED_AS else self.identifier
 
+    @property
+    def null_tested(self) -> sql.Composable:
+        """The column as ``IS NULL`` names it: a JSON null is one too, as a caller reads both as null."""
+        if self.value.form != "json":
+            return self.identifier
+        # Not by a cast to ``jsonb``, which fails on a value of ``json`` that it cannot hold.
+        return sql.SQL("NULLIF(json_typeof({}::json), 'null')").format(self.identifier)
+
     def operand(self, value: Any) -> Any:
         """Return ``value`` as it is bound beside :attr:`comparable`."""
         return self.value.bind(value, Jsonb)
@@ -108,7 +116,7 @@ def _render_condition(field: str, column: Column, condition: FilterOp, params: L
             params.append(column.operand(value))
         elif operator == "is_null":
             null_sql = sql.SQL("NULL") if value else sql.SQL("NOT NULL")
-            clauses.append(sql.SQL("{} IS {}").format(column.identifier, null_sql))
+            clauses.append(sql.SQL("{} IS {}").format(column.null_tested, null_sql))
         elif operator == "in":
             placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in value)
             clauses.append(sql.SQL("{} IN ({})").format(ident, placeholders))

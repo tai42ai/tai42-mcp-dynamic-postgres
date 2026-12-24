@@ -58,6 +58,32 @@ async def test_a_json_column_that_holds_what_jsonb_cannot_is_asked_whether_it_is
         assert await call("delete_public_docs", where={"meta": {"is_null": True}}) == 1
 
 
+@pytest.mark.parametrize("sql_type", ["json", "jsonb"])
+async def test_a_json_null_is_a_null_to_a_filter_as_it_is_to_select(db, sql_type):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.leaf, public.docs",
+        f"CREATE TABLE public.docs (id int PRIMARY KEY, meta {sql_type})",
+        "CREATE TABLE public.leaf (id int PRIMARY KEY, docs_id int REFERENCES public.docs)",
+        """INSERT INTO public.docs VALUES (1, 'null'), (2, NULL), (3, ' null '), (4, '"null"'), (5, '{"k": null}')""",
+        "INSERT INTO public.leaf VALUES (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, NULL)",
+    )
+    async with served(select_joined=[["public.leaf", "public.docs"]]) as call:
+        for tool, key, field in (
+            ("select_public_docs", "id", "meta"),
+            ("select_joined_public_leaf_docs", "public_leaf_id", "public_docs_meta"),
+        ):
+            rows = await call(tool)
+            for is_null in (True, False):
+                shown = {row[key] for row in rows if (row[field] is None) == is_null}
+                for where in ({field: {"is_null": is_null}}, {"NOT": {field: {"is_null": not is_null}}}):
+                    assert {row[key] for row in await call(tool, where=where)} == shown, where
+        third = {"id": {"eq": 3}, "meta": {"is_null": True}}
+        assert await call("update_public_docs", data={"meta": 1}, where=third) == 1
+        await run_sql("DELETE FROM public.leaf")
+        assert await call("delete_public_docs", where={"meta": {"is_null": False}}) == 3
+        assert [row["id"] for row in await call("select_public_docs")] == [1, 2]
+
+
 async def test_a_numeric_is_matched_whole_by_a_string_and_by_the_number_json_carries(db):
     await run_sql(
         "DROP TABLE IF EXISTS public.sums",
