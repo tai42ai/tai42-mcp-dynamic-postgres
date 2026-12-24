@@ -468,3 +468,26 @@ async def test_a_write_is_told_which_columns_take_a_null_and_which_may_be_left_o
         assert await call("select_app_t", where={"note": {"eq": "x"}}) == [
             {"key": 1, "n": 7, "state": "open", "note": "x"}
         ]
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.parametrize(
+    ("of_parent", "of_child", "joined_on"),
+    [
+        ("a_key", "m_key", "app.parent.child_id = app.child.id"),
+        ("z_key", "m_key", "app.child.parent_id = app.parent.id"),
+    ],
+)
+async def test_two_tables_that_refer_to_each_other_are_joined_on_the_first_key_by_name(of_parent, of_child, joined_on):
+    await run_sql(
+        "DROP SCHEMA IF EXISTS app CASCADE",
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.parent (id int PRIMARY KEY, child_id int)",
+        "CREATE TABLE app.child (id int PRIMARY KEY, parent_id int)",
+        f"ALTER TABLE app.parent ADD CONSTRAINT {of_parent} FOREIGN KEY (child_id) REFERENCES app.child",
+        f"ALTER TABLE app.child ADD CONSTRAINT {of_child} FOREIGN KEY (parent_id) REFERENCES app.parent",
+    )
+    for group in (["app.parent", "app.child"], ["app.child", "app.parent"]):
+        async with served(select_joined=[group]) as call:
+            tool = call.tools[f"select_joined_app_{'_'.join(name.removeprefix('app.') for name in group)}"]
+            assert f"Joined on: {joined_on}." in tool.description

@@ -161,7 +161,8 @@ _PK_QUERY = """
 """
 
 # unnest(conkey, confkey) WITH ORDINALITY keeps composite-key columns aligned
-# and ordered, so multi-column foreign keys are reconstructed correctly.
+# and ordered, so multi-column foreign keys are reconstructed correctly. The keys
+# come by the name of their constraint, whichever table each is of.
 _FK_QUERY = """
     SELECT con.conname,
            ns.nspname  AS table_schema,
@@ -180,7 +181,7 @@ _FK_QUERY = """
         JOIN pg_attribute fatt ON fatt.attrelid = con.confrelid AND fatt.attnum = k.fatt
     WHERE con.contype = 'f'
       AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
-    ORDER BY ns.nspname, cl.relname, con.conname, k.ord;
+    ORDER BY con.conname, ns.nspname, cl.relname, k.ord;
 """
 
 
