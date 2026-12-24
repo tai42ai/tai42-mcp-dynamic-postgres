@@ -412,7 +412,7 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
         (["public", "orgs", "title"], "public_orgs_title"),
     ]
     from_parts = ["public", "users"]
-    joins = [(["public", "orgs"], [([(["public", "users", "org_id"], ["public", "orgs", "id"])], [])])]
+    joins = [(["public", "orgs"], [([(["public", "users", "org_id"], ["public", "orgs", "id"])], [], ["integer"])])]
 
     rows = await select_joined_tmpl(
         select_items,
@@ -430,6 +430,12 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
     assert rows == [{"public_users_id": 1, "public_orgs_title": "Acme"}]
 
 
+def key_of_two_columns(name, of_y="integer"):
+    """The key of ``app.<name>`` to ``app.p``; its column ``py`` is declared as ``of_y``."""
+    predicates = [(["app", name, "px"], ["app", "p", "x"]), (["app", name, "py"], ["app", "p", "y"])]
+    return predicates, [["app", name, "px"], ["app", name, "py"]], ["integer", of_y]
+
+
 @pytest.mark.parametrize(
     ("joined", "keys", "on"),
     [
@@ -437,8 +443,8 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
         (
             "alert",
             [
-                ([(["app", "alert", "account_id"], ["app", "account", "id"])], []),
-                ([(["app", "alert", "event_id"], ["app", "event", "id"])], [["app", "event", "id"]]),
+                ([(["app", "alert", "account_id"], ["app", "account", "id"])], [], ["integer"]),
+                ([(["app", "alert", "event_id"], ["app", "event", "id"])], [["app", "event", "id"]], ["integer"]),
             ],
             '"app"."alert"."account_id" = "app"."account"."id" '
             'AND ("app"."alert"."event_id" = "app"."event"."id" OR "app"."event"."id" IS NULL)',
@@ -447,10 +453,11 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
         (
             "alert",
             [
-                ([(["app", "event", "alert_id"], ["app", "alert", "id"])], [["app", "event", "alert_id"]]),
+                ([(["app", "event", "alert_id"], ["app", "alert", "id"])], [["app", "event", "alert_id"]], ["integer"]),
                 (
                     [(["app", "alert", "x"], ["app", "pair", "x"]), (["app", "alert", "y"], ["app", "pair", "y"])],
                     [["app", "pair", "x"], ["app", "pair", "y"]],
+                    ["integer", "integer"],
                 ),
             ],
             '("app"."event"."alert_id" = "app"."alert"."id" '
@@ -459,12 +466,20 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
             'AND (("app"."alert"."x" = "app"."pair"."x" AND "app"."alert"."y" = "app"."pair"."y") '
             'OR ("app"."pair"."x" IS NULL OR "app"."pair"."y" IS NULL))',
         ),
-        # Keys that all name the same column of the table.
+        # Keys that all name the same column of the table, from columns declared alike.
         (
             "account",
             [
-                ([(["app", "event", "account_id"], ["app", "account", "id"])], [["app", "event", "account_id"]]),
-                ([(["app", "alert", "account_id"], ["app", "account", "id"])], [["app", "alert", "account_id"]]),
+                (
+                    [(["app", "event", "account_id"], ["app", "account", "id"])],
+                    [["app", "event", "account_id"]],
+                    ["integer"],
+                ),
+                (
+                    [(["app", "alert", "account_id"], ["app", "account", "id"])],
+                    [["app", "alert", "account_id"]],
+                    ["integer"],
+                ),
             ],
             'CASE WHEN "app"."event"."account_id" IS NOT NULL THEN "app"."event"."account_id" '
             'WHEN "app"."alert"."account_id" IS NOT NULL THEN "app"."alert"."account_id" END = "app"."account"."id" '
@@ -474,17 +489,44 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
         # Keys that all name the same two columns of the table.
         (
             "p",
-            [
-                (
-                    [(["app", name, "px"], ["app", "p", "x"]), (["app", name, "py"], ["app", "p", "y"])],
-                    [["app", name, "px"], ["app", name, "py"]],
-                )
-                for name in ("e", "f")
-            ],
+            [key_of_two_columns("e"), key_of_two_columns("f")],
             'CASE WHEN "app"."e"."px" IS NOT NULL AND "app"."e"."py" IS NOT NULL THEN "app"."e"."px" '
             'WHEN "app"."f"."px" IS NOT NULL AND "app"."f"."py" IS NOT NULL THEN "app"."f"."px" END = "app"."p"."x" '
             'AND CASE WHEN "app"."e"."px" IS NOT NULL AND "app"."e"."py" IS NOT NULL THEN "app"."e"."py" '
             'WHEN "app"."f"."px" IS NOT NULL AND "app"."f"."py" IS NOT NULL THEN "app"."f"."py" END = "app"."p"."y" '
+            'AND (("app"."e"."px" = "app"."p"."x" AND "app"."e"."py" = "app"."p"."y") '
+            'OR ("app"."e"."px" IS NULL OR "app"."e"."py" IS NULL)) '
+            'AND (("app"."f"."px" = "app"."p"."x" AND "app"."f"."py" = "app"."p"."y") '
+            'OR ("app"."f"."px" IS NULL OR "app"."f"."py" IS NULL))',
+        ),
+        # Keys that name the same column of the table from columns of two collations.
+        (
+            "p",
+            [
+                ([(["app", "e", "p"], ["app", "p", "id"])], [["app", "e", "p"]], ['text COLLATE "C"']),
+                ([(["app", "l", "p"], ["app", "p", "id"])], [["app", "l", "p"]], ['text COLLATE "en-x-icu"']),
+            ],
+            '("app"."e"."p" = "app"."p"."id" OR "app"."l"."p" = "app"."p"."id") '
+            'AND ("app"."e"."p" = "app"."p"."id" OR "app"."e"."p" IS NULL) '
+            'AND ("app"."l"."p" = "app"."p"."id" OR "app"."l"."p" IS NULL)',
+        ),
+        # The same from columns of two types.
+        (
+            "p",
+            [
+                ([(["app", "e", "p"], ["app", "p", "id"])], [["app", "e", "p"]], ["character"]),
+                ([(["app", "l", "p"], ["app", "p", "id"])], [["app", "l", "p"]], ["text"]),
+            ],
+            '("app"."e"."p" = "app"."p"."id" OR "app"."l"."p" = "app"."p"."id") '
+            'AND ("app"."e"."p" = "app"."p"."id" OR "app"."e"."p" IS NULL) '
+            'AND ("app"."l"."p" = "app"."p"."id" OR "app"."l"."p" IS NULL)',
+        ),
+        # Keys that name the same two columns of the table, one of them from columns of two types.
+        (
+            "p",
+            [key_of_two_columns("e"), key_of_two_columns("f", of_y="bigint")],
+            '(("app"."e"."px" = "app"."p"."x" AND "app"."e"."py" = "app"."p"."y") '
+            'OR ("app"."f"."px" = "app"."p"."x" AND "app"."f"."py" = "app"."p"."y")) '
             'AND (("app"."e"."px" = "app"."p"."x" AND "app"."e"."py" = "app"."p"."y") '
             'OR ("app"."e"."px" IS NULL OR "app"."e"."py" IS NULL)) '
             'AND (("app"."f"."px" = "app"."p"."x" AND "app"."f"."py" = "app"."p"."y") '

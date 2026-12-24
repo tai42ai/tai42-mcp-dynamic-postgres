@@ -10,6 +10,7 @@ def col(
     name: str,
     python_type: str,
     *,
+    declared_as: str = "integer",
     form: ValueForm | None = None,
     has_default: bool = False,
     nullable: bool | None = None,
@@ -22,6 +23,7 @@ def col(
     return ColumnInfo(
         name=name,
         python_type=python_type,
+        declared_as=declared_as,
         form=form,
         has_default=has_default,
         nullable=nullable,
@@ -45,11 +47,36 @@ def table(
     )
 
 
-def column_row(schema, table, column, sql_type, *, kind="r", notnull=False, has_default=False, is_enum=False, **rights):
+def column_row(
+    schema,
+    table,
+    column,
+    sql_type,
+    *,
+    collation=None,
+    kind="r",
+    notnull=False,
+    has_default=False,
+    is_enum=False,
+    **rights,
+):
     """One row of the column query, with every right unless ``rights`` takes it."""
     held = {"may_delete": True, "readable": True, "insertable": True, "updatable": True} | rights
     may_delete, *of_column = held.values()
-    return schema, table, kind, may_delete, column, sql_type, is_enum, notnull, notnull, has_default, *of_column
+    return (
+        schema,
+        table,
+        kind,
+        may_delete,
+        column,
+        sql_type,
+        collation,
+        is_enum,
+        notnull,
+        notnull,
+        has_default,
+        *of_column,
+    )
 
 
 def schema(*tables: TableInfo) -> Dict[str, TableInfo]:

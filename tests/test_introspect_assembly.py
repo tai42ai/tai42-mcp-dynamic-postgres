@@ -44,7 +44,7 @@ async def test_introspect_assembles_tables_pk_enum_kinds(monkeypatch):
 
     column_rows = [
         column_row("public", "t", "id", "integer", notnull=True, has_default=True),
-        column_row("public", "t", "name", "text"),
+        column_row("public", "t", "name", "text", collation='"C"'),
         column_row("public", "t", "feeling", "mood", is_enum=True),
         column_row("public", "t", "meta", "jsonb"),
         column_row("public", "t", "tags", "text[]"),
@@ -60,6 +60,8 @@ async def test_introspect_assembles_tables_pk_enum_kinds(monkeypatch):
     t = tables["public.t"]
     assert t.kind == "r"
     assert t.primary_key == ["id"]
+    assert t.columns[0].declared_as == "integer"
+    assert t.columns[1].declared_as == 'text COLLATE "C"'
     by_name = {c.name: c for c in t.columns}
     assert by_name["id"].has_default is True
     assert by_name["id"].nullable is False

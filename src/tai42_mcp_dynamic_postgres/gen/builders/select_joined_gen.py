@@ -98,12 +98,13 @@ class SelectJoinedGen(BaseGen):
     ) -> List[JoinStep]:
         """Order the joins, binding each table to every previously-joined one a foreign key relates it to.
 
-        Names the columns of a key the earlier table may hold null in a row. Of
-        several keys between two tables the first by constraint name is used; the
-        others are named in a warning.
+        Names the columns of a key the earlier table may hold null in a row, and what each of its columns there is
+        declared as. Of several keys between two tables the first by constraint name is used; the others are named in a
+        warning.
         """
         first = group[0]
         never_null = [[*first.split("."), c.name] for c in tables[first].readable if not may_hold_null(c.python_type)]
+        declared = {f"{t}.{c.name}": c.declared_as for t in group for c in tables[t].readable}
         joins: List[JoinStep] = []
         for position, t in enumerate(group[1:], start=1):
             joined = group[:position]
@@ -127,7 +128,8 @@ class SelectJoinedGen(BaseGen):
             keys: List[JoinKey] = []
             for predicates, *_ in related:
                 earlier = [column for _, column in own_and_earlier(table_parts, predicates)]
-                keys.append((predicates, [column for column in earlier if column not in never_null]))
+                nullable = [column for column in earlier if column not in never_null]
+                keys.append((predicates, nullable, [declared[".".join(column)] for column in earlier]))
             joins.append((table_parts, keys))
         return joins
 
@@ -187,7 +189,7 @@ class SelectJoinedGen(BaseGen):
             func_name=self.func_name(joined_group),
             model_name=model_name,
             tables_str=", ".join(group),
-            conditions_str=", ".join(_described(predicates) for _, keys in joins for predicates, _ in keys),
+            conditions_str=", ".join(_described(predicates) for _, keys in joins for predicates, *_ in keys),
             select_items=repr(select_items),
             columns=column_values_source(columns),
             from_parts=repr(from_parts),

@@ -15,6 +15,9 @@ class ColumnInfo(NamedTuple):
     name: str
     # Python annotation string, e.g. ``Optional[int]`` or ``Timestamp``; ``Optional`` where a stored value may be null.
     python_type: str
+    # The type without its modifier and, where the type takes one, the collation, as a column is declared:
+    # text COLLATE "C".
+    declared_as: str
     # The form in which its values are bound; None where they are bound as text.
     form: Optional[ValueForm]
     # Column has a database default (incl. serial/identity), so it is omittable
@@ -111,7 +114,8 @@ def _require_safe_identifier(kind: str, name: str, owner: str = "") -> None:
 # has_default covers explicit DEFAULTs and identity columns, so those columns can
 # be omitted on insert. is_enum speaks of the elements where the type is an array.
 # A type is named without its modifier, which may stand anywhere in the name: numeric(10,2),
-# timestamp(3) with time zone, interval hour to minute.
+# timestamp(3) with time zone, interval hour to minute. A column of a type that takes no
+# collation has none; one of a collatable type names its collation as regcollation spells it.
 # never_null speaks of the values a SELECT reads, those of the tables that inherit from
 # this one among them: each may hold a null where its own column is not NOT NULL, or
 # where the constraint is not validated, which leaves the nulls that stand.
@@ -131,6 +135,7 @@ _COLUMN_QUERY = """
            has_table_privilege(c.oid, 'DELETE') AS may_delete,
            a.attname AS column,
            pg_catalog.format_type(a.atttypid, NULL) AS type,
+           NULLIF(a.attcollation, 0)::regcollation::text AS collation,
            COALESCE(element.typtype, t.typtype) = 'e' AS is_enum,
            a.attnotnull AS notnull,
            may_be_null.relid IS NULL AS never_null,
@@ -204,7 +209,9 @@ _FK_QUERY = """
 def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
     """Build the tables, without their primary keys, from the rows of the column query."""
     tables: Dict[str, TableInfo] = {}
-    for schema, table, kind, may_delete, column, col_type, is_enum, notnull, never_null, has_default, *rights in rows:
+    for row in rows:
+        schema, table, kind, may_delete, column, col_type, collation, *facts = row
+        is_enum, notnull, never_null, has_default, *rights = facts
         _require_safe_identifier("schema", schema)
         _require_safe_identifier("table", table, f" of schema {schema!r}")
         key = f"{schema}.{table}"
@@ -224,6 +231,7 @@ def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
             ColumnInfo(
                 name=column,
                 python_type=python_type,
+                declared_as=f"{col_type} COLLATE {collation}" if collation else col_type,
                 form=value_form(col_type, is_enum),
                 has_default=has_default,
                 nullable=not notnull,

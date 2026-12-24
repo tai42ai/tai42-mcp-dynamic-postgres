@@ -535,6 +535,47 @@ async def test_a_joined_table_is_joined_on_its_key_with_every_table_before_it():
 
 
 @pytest.mark.usefixtures("db")
+@pytest.mark.parametrize(
+    ("e_type", "l_type", "value", "of_p", "of_e"),
+    [
+        (
+            'text COLLATE "C"',
+            'text COLLATE "en-x-icu"',
+            "a",
+            "INSERT INTO app.p VALUES ('a')",
+            "INSERT INTO app.e VALUES (10, 1, NULL), (20, 2, 'a')",
+        ),
+        # A char(5) cannot refer to a text that ends in a blank.
+        (
+            "char(5)",
+            "text",
+            "ab ",
+            "INSERT INTO app.p VALUES ('ab ')",
+            "INSERT INTO app.e VALUES (10, 1, NULL), (20, 2, NULL)",
+        ),
+    ],
+)
+async def test_a_table_keyed_from_two_tables_by_columns_declared_unlike_is_joined_on_the_key_that_holds(
+    e_type, l_type, value, of_p, of_e
+):
+    await run_sql(
+        "DROP SCHEMA IF EXISTS app CASCADE",
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.p (id text PRIMARY KEY)",
+        "CREATE TABLE app.top (id int PRIMARY KEY)",
+        f"CREATE TABLE app.e (id int PRIMARY KEY, top int REFERENCES app.top, p {e_type} REFERENCES app.p)",
+        f"CREATE TABLE app.l (id int PRIMARY KEY, top int REFERENCES app.top, p {l_type} REFERENCES app.p)",
+        of_p,
+        "INSERT INTO app.top VALUES (1), (2)",
+        of_e,
+        "INSERT INTO app.l SELECT 10 * top.id, top.id, p.id FROM app.top, app.p",
+    )
+    async with served(select_joined=[["app.top", "app.e", "app.l", "app.p"]]) as call:
+        rows = await call("select_joined_app_top_e_l_p", order_by=[{"field": "app_top_id"}])
+        assert [row["app_p_id"] for row in rows] == [value, value]
+
+
+@pytest.mark.usefixtures("db")
 async def test_a_joined_table_is_joined_on_the_key_that_holds_where_another_ones_table_has_no_row():
     await run_sql(
         "DROP SCHEMA IF EXISTS app CASCADE",

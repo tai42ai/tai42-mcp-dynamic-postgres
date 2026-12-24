@@ -33,21 +33,28 @@ def _absent_sql(nullable: List[List[str]]) -> sql.Composed:
 
 def _one_holds(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
     """Return the clause that at least one of ``keys`` holds, given that none fails."""
-    for predicates, nullable in keys:
+    for predicates, nullable, _ in keys:
         if not nullable:
             return _key_sql(predicates)
-    # The earlier table's columns of each key, by the names of the joined table's own.
-    earlier = [{own[-1]: column for own, column in own_and_earlier(table_parts, predicates)} for predicates, _ in keys]
-    if any(columns.keys() != earlier[0].keys() for columns in earlier):
-        return sql.SQL("({})").format(_OR.join(_held_sql(predicates) for predicates, _ in keys))
+    # The earlier table's column of each key and what it is declared as, by the names of the joined table's own.
+    earlier = [
+        {
+            own[-1]: (column, declared)
+            for (own, column), declared in zip(own_and_earlier(table_parts, predicates), declared_as, strict=True)
+        }
+        for predicates, _, declared_as in keys
+    ]
+    same_columns = all(columns.keys() == earlier[0].keys() for columns in earlier)
+    if not same_columns or any(len({columns[own][1] for columns in earlier}) > 1 for own in earlier[0]):
+        return sql.SQL("({})").format(_OR.join(_held_sql(predicates) for predicates, *_ in keys))
     present = [
         _AND.join(sql.SQL("{} IS NOT NULL").format(sql.Identifier(*column)) for column in nullable)
-        for _, nullable in keys
+        for _, nullable, _ in keys
     ]
     equalities: List[sql.Composable] = []
     for own in earlier[0]:
         whens = sql.SQL(" ").join(
-            sql.SQL("WHEN {} THEN {}").format(test, sql.Identifier(*columns[own]))
+            sql.SQL("WHEN {} THEN {}").format(test, sql.Identifier(*columns[own][0]))
             for test, columns in zip(present, earlier, strict=True)
         )
         equalities.append(sql.SQL("CASE {} END = {}").format(whens, sql.Identifier(*table_parts, own)))
@@ -60,14 +67,16 @@ def _joined_on(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
     A key whose columns in the earlier table are null there neither holds nor fails. PostgreSQL hashes a join only
     on a plain equality between its two sides, so "one holds" is written as such an equality where the keys allow
     one: a key that holds in every row (one to a table that always has a row and a value there, or the only key)
-    says it alone; keys that all name the same columns of the table say it as those columns = the first present
-    key's value; otherwise it is the keys' disjunction, joined by nested loop.
+    says it alone; keys that all name the same columns of the table, each from earlier columns declared alike, say
+    it as those columns = the first present key's value (a CASE has one type and one collation of its own, so one
+    over columns declared unlike is not the keys' equalities); otherwise it is the keys' disjunction, joined by
+    nested loop.
     """
     if len(keys) == 1:
         return _key_sql(keys[0][0])
     none_fails = [
         sql.SQL("({} OR {})").format(_held_sql(predicates), _absent_sql(nullable))
-        for predicates, nullable in keys
+        for predicates, nullable, _ in keys
         if nullable
     ]
     return _AND.join([_one_holds(table_parts, keys), *none_fails])

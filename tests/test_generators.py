@@ -311,7 +311,7 @@ def test_join_embeds_structured_condition_not_raw_sql():
     # No raw f-string JOIN SQL; the identifier parts are embedded as data.
     assert "LEFT JOIN public.orgs ON" not in code
     org_id = ["public", "users", "org_id"]
-    assert_joins(code, (["public", "orgs"], [([(org_id, ["public", "orgs", "id"])], [org_id])]))
+    assert_joins(code, (["public", "orgs"], [([(org_id, ["public", "orgs", "id"])], [org_id], ["integer"])]))
 
 
 def test_composite_foreign_key_join():
@@ -322,7 +322,7 @@ def test_composite_foreign_key_join():
     fks = [("public.a", ["k1", "k2"], "public.b", ["k1", "k2"])]
     code = generated(SelectJoinedGen([["public.a", "public.b"]]), tables=tables, fks=fks)
     pairs = [(["public", "a", key], ["public", "b", key]) for key in ("k1", "k2")]
-    assert_joins(code, (["public", "b"], [(pairs, [])]))
+    assert_joins(code, (["public", "b"], [(pairs, [], ["integer", "integer"])]))
 
 
 def test_a_join_says_its_key_and_the_start_warns_of_another_one(caplog):
@@ -357,15 +357,24 @@ def test_join_reverse_fk_direction():
         table("public.orgs", [col("id", "int", has_default=True), col("owner_id", "Optional[int]")], pk=["id"]),
     )
     code = generated(SelectJoinedGen([["public.users", "public.orgs"]]), tables=tables, fks=fks)
-    assert_joins(code, (["public", "orgs"], [([(["public", "orgs", "owner_id"], ["public", "users", "id"])], [])]))
+    assert_joins(
+        code, (["public", "orgs"], [([(["public", "orgs", "owner_id"], ["public", "users", "id"])], [], ["integer"])])
+    )
 
 
-def three_joined(*fks, order="abc"):
-    """Return the code of the join of ``public.a``, ``b`` and ``c``, in ``order``, over the keys ``fks``."""
+def three_joined(*fks, order="abc", b_a_id="integer", c_a_id="integer"):
+    """Return the code of the join of ``public.a``, ``b`` and ``c``, in ``order``, over the keys ``fks``.
+
+    ``b_a_id`` and ``c_a_id`` are what the ``a_id`` of ``b`` and of ``c`` is declared as.
+    """
     tables = schema(
         table("public.a", [col("id", "int")], pk=["id"]),
-        table("public.b", [col("id", "int"), col("a_id", "Optional[int]")], pk=["id"]),
-        table("public.c", [col("id", "int"), col("a_id", "Optional[int]"), col("b_id", "Optional[int]")], pk=["id"]),
+        table("public.b", [col("id", "int"), col("a_id", "Optional[int]", declared_as=b_a_id)], pk=["id"]),
+        table(
+            "public.c",
+            [col("id", "int"), col("a_id", "Optional[int]", declared_as=c_a_id), col("b_id", "Optional[int]")],
+            pk=["id"],
+        ),
     )
     return generated(SelectJoinedGen([[f"public.{name}" for name in order]]), tables=tables, fks=list(fks))
 
@@ -381,21 +390,29 @@ C_ON_B = [(["public", "c", "b_id"], ["public", "b", "id"])]
 def test_join_three_tables():
     assert_joins(
         three_joined(B_TO_A, C_TO_B),
-        (["public", "b"], [(B_ON_A, [])]),
-        (["public", "c"], [(C_ON_B, [["public", "b", "id"]])]),
+        (["public", "b"], [(B_ON_A, [], ["integer"])]),
+        (["public", "c"], [(C_ON_B, [["public", "b", "id"]], ["integer"])]),
     )
 
 
 def test_a_joined_table_has_its_key_with_every_table_before_it_and_the_columns_that_may_be_null():
     assert_joins(
         three_joined(B_TO_A, C_TO_A, C_TO_B),
-        (["public", "b"], [(B_ON_A, [])]),
-        (["public", "c"], [(C_ON_A, []), (C_ON_B, [["public", "b", "id"]])]),
+        (["public", "b"], [(B_ON_A, [], ["integer"])]),
+        (["public", "c"], [(C_ON_A, [], ["integer"]), (C_ON_B, [["public", "b", "id"]], ["integer"])]),
     )
+
+
+@pytest.mark.parametrize("of_b", ["integer", "bigint"])
+@pytest.mark.parametrize("of_c", ["integer", 'text COLLATE "C"'])
+def test_each_key_of_a_table_has_what_the_column_of_the_table_before_it_is_declared_as(of_b, of_c):
     assert_joins(
-        three_joined(B_TO_A, C_TO_A, C_TO_B, order="bca"),
-        (["public", "c"], [(C_ON_B, [])]),
-        (["public", "a"], [(B_ON_A, [["public", "b", "a_id"]]), (C_ON_A, [["public", "c", "a_id"]])]),
+        three_joined(B_TO_A, C_TO_A, C_TO_B, order="bca", b_a_id=of_b, c_a_id=of_c),
+        (["public", "c"], [(C_ON_B, [], ["integer"])]),
+        (
+            ["public", "a"],
+            [(B_ON_A, [["public", "b", "a_id"]], [of_b]), (C_ON_A, [["public", "c", "a_id"]], [of_c])],
+        ),
     )
 
 
