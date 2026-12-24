@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 # shutdown; never rebuilt merely to be closed.
 _pool: Optional[AsyncConnectionPool[AsyncConnection[Any]]] = None
 _pool_lock = asyncio.Lock()
+# The database work of the calls in flight; the pool closes after the last of it has ended.
+_running: set[asyncio.Task[Any]] = set()
 
 
 # How a session writes and reads values is not left to the role or the database, whose own settings may differ:
@@ -80,9 +82,16 @@ async def get_connection_pool() -> AsyncConnectionPool[AsyncConnection[Any]]:
 
 
 async def close_connection_pool() -> None:
-    """Close the pool if one was opened; a no-op when none exists."""
+    """Close the pool once the database work of every call in flight has ended; a no-op when none exists.
+
+    The server's end cancels each call, whose work then cancels its statement in the database and returns its
+    connection; a database that does not answer the cancel holds the close until it does or until the wait is
+    cancelled. The wait stands before the lock, which a call's work takes to get the pool.
+    """
     # Only close a pool that was actually created; do not build one just to close it.
     global _pool
+    if _running:
+        await asyncio.wait(_running)
     async with _pool_lock:
         if _pool is not None:
             await _pool.close()
@@ -135,6 +144,8 @@ async def _in_own_task[T](work: Coroutine[Any, Any, T]) -> T:
     second answer ends the server.
     """
     task = asyncio.create_task(work)
+    _running.add(task)
+    task.add_done_callback(_running.discard)
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:

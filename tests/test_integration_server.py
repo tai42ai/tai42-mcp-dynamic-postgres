@@ -243,22 +243,30 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def start_command(transport, port):
+    arguments = [] if transport == "stdio" else ["-t", transport, "--port", str(port)]
+    return subprocess.Popen(
+        [*COMMAND, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+
+
+def initialize_over_stdio(process):
+    client = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
+    request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": client}
+    process.stdin.write(json.dumps(request) + "\n")
+    process.stdin.flush()
+    assert "serverInfo" in process.stdout.readline()
+
+
 @pytest.mark.usefixtures("db", "interruptible")
 @pytest.mark.parametrize(("sent", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 0)])
 @pytest.mark.parametrize("transport", ["stdio", "http"])
 async def test_a_server_ends_at_a_signal_with_its_code(transport, sent, code):
     port = free_port()
-    arguments = [] if transport == "stdio" else ["-t", transport, "--port", str(port)]
-    process = subprocess.Popen(
-        [*COMMAND, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    )
+    process = start_command(transport, port)
     try:
         if transport == "stdio":
-            client = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
-            request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": client}
-            process.stdin.write(json.dumps(request) + "\n")
-            process.stdin.flush()
-            assert "serverInfo" in process.stdout.readline()
+            initialize_over_stdio(process)
         else:
             wait_for(lambda: accepts_connections(port))
         process.send_signal(sent)
@@ -271,3 +279,46 @@ async def test_a_server_ends_at_a_signal_with_its_code(transport, sent, code):
     finally:
         process.kill()
         process.communicate()
+
+
+@pytest.mark.usefixtures("shop")
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+async def test_a_server_ended_by_a_signal_during_a_statement_ends_the_statement(transport):
+    await run_sql(
+        "CREATE FUNCTION shop.hold() RETURNS trigger LANGUAGE plpgsql AS "
+        "$$ BEGIN PERFORM pg_sleep(20); RETURN NEW; END $$",
+        "CREATE TRIGGER hold BEFORE UPDATE ON shop.parts FOR EACH ROW EXECUTE FUNCTION shop.hold()",
+    )
+    update = {"name": "update_shop_parts", "arguments": {"data": {"name": "held"}, "where": {"id": {"eq": 1}}}}
+    port = free_port()
+    process = start_command(transport, port)
+
+    async def call_over_stdio():
+        await asyncio.to_thread(initialize_over_stdio, process)
+        for message in (
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/call", "params": update},
+        ):
+            process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        process.stdin.flush()
+
+    async def call_over_http():
+        await asyncio.to_thread(wait_for, lambda: accepts_connections(port))
+        async with Client(f"http://127.0.0.1:{port}/mcp") as client:
+            await client.call_tool(update["name"], update["arguments"])
+
+    call = asyncio.create_task(call_over_stdio() if transport == "stdio" else call_over_http())
+    try:
+        # The server starts within this time too.
+        assert await becomes(RUNNING, empty=False, seconds=60)
+        process.send_signal(signal.SIGTERM)
+        assert await asyncio.to_thread(process.wait, 30) == 0
+        assert await becomes(RUNNING, empty=True, seconds=1)
+        assert await becomes(LOCKED, empty=True, seconds=1)
+        assert await rows_of("SELECT name FROM shop.parts WHERE id = 1") == [("bolt",)]
+    finally:
+        process.kill()
+        process.communicate()
+        call.cancel()
+        # The end of the server fails a call that waits for its answer.
+        await asyncio.gather(call, return_exceptions=True)

@@ -1,7 +1,7 @@
 """Unit tests for the connection-pool singleton: lazy build, single-open, close
-semantics, the read-path autocommit reset, and what an error does in the pool's
-opening, in the reading and in the reset. The psycopg pool and connections are
-stubbed throughout.
+semantics, the close's wait for the database work of the calls in flight, the
+read-path autocommit reset, and what an error does in the pool's opening, in the
+reading and in the reset. The psycopg pool and connections are stubbed throughout.
 """
 
 import asyncio
@@ -260,3 +260,48 @@ async def test_what_the_work_of_a_cancelled_call_fails_with_is_logged(fake_pool,
     assert await cancelled_at_its_wait(fake_pool.run_write, work)
     assert "The database work of a cancelled call failed" in caplog.text
     assert "failed after the cancel" in caplog.text
+
+
+async def test_the_pool_closes_after_the_work_of_a_cancelled_call_has_ended(fake_pool):
+    order, running = [], asyncio.Event()
+
+    async def work(waits):
+        waits.set()
+        running.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            # As psycopg's cancel of a statement does, this waits more than once.
+            for step in range(3):
+                await asyncio.sleep(0.001)
+                order.append(step)
+
+    async def close():
+        order.append("closed")
+
+    (await fake_pool.get_connection_pool()).close = close
+    call = asyncio.ensure_future(cancelled_at_its_wait(fake_pool.run_write, work))
+    await running.wait()
+    await fake_pool.close_connection_pool()
+    assert order == [0, 1, 2, "closed"]
+    assert await call
+
+
+async def test_a_cancelled_close_ends_at_once_and_leaves_the_work_running(fake_pool):
+    running, released = asyncio.Event(), asyncio.Event()
+
+    async def work(_cur):
+        running.set()
+        await released.wait()
+
+    call = asyncio.ensure_future(fake_pool.run_read(work))
+    await running.wait()
+    closing = asyncio.ensure_future(fake_pool.close_connection_pool())
+    await asyncio.sleep(0.01)
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    assert not call.done()
+    assert fake_pool._pool.closed is False
+    released.set()
+    await call
