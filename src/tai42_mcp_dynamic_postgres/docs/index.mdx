@@ -128,9 +128,11 @@ A column that only the database may write, a generated one or a `GENERATED ALWAY
 identity, is read and filtered but is no input. `insert` and `update` refuse a value
 for a column they do not list. `insert` returns the table's real primary key, one row of the
 key's columns per row inserted, such as `{"id": 7}`, as `select` gives it (or the affected
-row count when the table has none or the role may not read it); columns with a database default are
-omittable. `order_by` items take an optional `nulls` (`FIRST`/`LAST`); the `direction`
-of a `knn` item stands on the item or inside `knn`, and two that differ are refused.
+row count when the table has none or the role may not read it). An inserted row may leave out a
+column with a database default, an identity among them, which then takes the default, and a
+nullable column without one, which is then null. `order_by` items take an
+optional `nulls` (`FIRST`/`LAST`); the `direction` of a `knn` item stands on the item or inside
+`knn`, and two that differ are refused.
 
 ### Filtering — `WhereFilter`
 
