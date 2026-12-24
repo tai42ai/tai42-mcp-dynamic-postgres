@@ -110,6 +110,36 @@ async def test_a_json_null_is_compared_with_nothing_and_ordered_as_a_null(db, sq
         assert [row["id"] for row in await call("select_public_docs", order_by=[{"field": "id"}])] == [1, 2]
 
 
+@pytest.mark.parametrize("sql_type", ["json", "jsonb"])
+async def test_a_json_null_inside_an_array_is_a_null_to_a_filter_as_it_is_to_select(db, sql_type):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.leaf, public.docs",
+        f"CREATE TABLE public.docs (id int PRIMARY KEY, tags {sql_type}[])",
+        # An item in quotes is the JSON null, and one without them SQL's.
+        r"""INSERT INTO public.docs VALUES (1, '{"null",1}'), (2, '{NULL,1}'), (3, NULL), (4, '{2}'), (5, '{}'),
+            (6, '{"{\"k\": null}","\"null\""}')""",
+    )
+    async with served() as call:
+
+        async def ids(**asked):
+            return [row["id"] for row in await call("select_public_docs", **{"order_by": [{"field": "id"}], **asked})]
+
+        shown = [row["tags"] for row in await call("select_public_docs", order_by=[{"field": "id"}])]
+        assert shown == [[None, 1], [None, 1], None, [2], [], [{"k": None}, "null"]]
+        for operators, matched in (
+            ({"eq": [None, 1]}, [1, 2]),
+            ({"ne": [None, 1]}, [4, 5, 6]),
+            ({"in": [[None, 1], [2]]}, [1, 2, 4]),
+            ({"not_in": [[None, 1]]}, [4, 5, 6]),
+            ({"eq": [{"k": None}, "null"]}, [6]),
+            ({"is_null": True}, [3]),
+        ):
+            assert await ids(where={"tags": operators}) == matched, operators
+        assert await ids(order_by=[{"field": "tags", "nulls": "LAST"}, {"field": "id"}]) == [5, 4, 6, 1, 2, 3]
+        assert await call("delete_public_docs", where={"tags": {"ne": [None, 1]}}) == 3
+        assert await ids() == [1, 2, 3]
+
+
 async def test_a_numeric_is_matched_whole_by_a_string_and_by_the_number_json_carries(db):
     await run_sql(
         "DROP TABLE IF EXISTS public.sums",

@@ -220,7 +220,7 @@ def test_join_resolver_quotes_qualified_names():
         (Any, "json", "NULLIF(\"c\"::jsonb, 'null')", {"between": [1, {"k": 2}]}, [1, {"k": 2}]),
         (Any, "json", "NULLIF(\"c\"::jsonb, 'null')", {"in": [{"k": 1}, "x"]}, [{"k": 1}, "x"]),
         (Any, "jsonb", "NULLIF(\"c\", 'null')", {"eq": {"k": 1}}, [{"k": 1}]),
-        (List[Any], "json_array", '"c"::jsonb[]', {"ne": ["x"]}, [["x"]]),
+        (List[Any], "json_array", "array_replace(\"c\"::jsonb[], 'null', NULL)", {"ne": ["x"]}, [["x"]]),
     ],
 )
 def test_a_value_of_a_json_column_is_compared_as_json(annotation, form, compared, operators, bound):

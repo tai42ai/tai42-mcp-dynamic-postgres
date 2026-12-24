@@ -44,7 +44,7 @@ _NULL_NOT_COMPARED = (
 _COMPARED_AS: Dict[ValueForm, sql.SQL] = {
     "json": sql.SQL("NULLIF({}::jsonb, 'null')"),
     "jsonb": sql.SQL("NULLIF({}, 'null')"),
-    "json_array": sql.SQL("{}::jsonb[]"),
+    "json_array": sql.SQL("array_replace({}::jsonb[], 'null', NULL)"),
 }
 _NULL_TESTED_BY: Dict[ValueForm, sql.SQL] = {
     "json": sql.SQL("NULLIF(json_typeof({}), 'null')"),

@@ -108,7 +108,8 @@ theirs changes nothing. `NaN` and the infinities of a number column are the
 strings `"NaN"`, `"Infinity"` and `"-Infinity"`. A date or time Python has no value for is a string
 too, as PostgreSQL writes it: `"infinity"`, `"-infinity"`, a year before 1 or after 9999 such as
 `"0044-03-15 BC"`, and the time `"24:00:00"`. A null is written as SQL `NULL`, for a JSON column too;
-a JSON `null` that another program stored in one is a null to `select`, to every filter and to `order_by`.
+a JSON `null` that another program stored in one, or as an item of a `json[]` or `jsonb[]`, is a null to
+`select`, to every filter and to `order_by`.
 A column of another type, an array of `vector` among them, stops the start with an error that names
 it, unless the role has no right on the column.
 

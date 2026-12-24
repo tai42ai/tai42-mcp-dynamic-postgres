@@ -76,7 +76,11 @@ def test_the_direction_of_a_knn_item_counts_wherever_it_is_given(resolver, on_it
 
 @pytest.mark.parametrize(
     ("form", "compared"),
-    [("json", "NULLIF(\"c\"::jsonb, 'null')"), ("jsonb", "NULLIF(\"c\", 'null')"), ("json_array", '"c"::jsonb[]')],
+    [
+        ("json", "NULLIF(\"c\"::jsonb, 'null')"),
+        ("jsonb", "NULLIF(\"c\", 'null')"),
+        ("json_array", "array_replace(\"c\"::jsonb[], 'null', NULL)"),
+    ],
 )
 def test_a_json_column_is_ordered_by_what_the_filters_compare(form, compared):
     resolver = resolver_from_columns({"c": ColumnValue(Any, form)})
