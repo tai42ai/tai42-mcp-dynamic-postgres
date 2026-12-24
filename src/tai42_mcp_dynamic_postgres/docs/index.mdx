@@ -98,6 +98,11 @@ For a table `public.events` you get (unless `--readonly`):
 - `update_public_events(data, where)`
 - `delete_public_events(where)`
 
+For `--select-joined public.events,public.alerts` you get
+`select_joined_public_events_alerts(where, order_by, limit, offset)`, named after the first
+table's schema and then each table. Its fields, in `where` and `order_by` too, are the columns as
+`schema_table_column`, such as `public_alerts_id`.
+
 Column types map to native Python: temporal columns to `datetime`/`date`/`time`,
 `uuid` to `uuid.UUID`, `numeric`/`decimal` to `Decimal`, `json`/`jsonb` to `Any`,
 enums to `str`, and array columns to lists, whose items may be null or lists again.
