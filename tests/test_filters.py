@@ -234,7 +234,7 @@ def test_a_value_of_a_json_column_is_compared_as_json(annotation, form, compared
     ("annotation", "form", "asked"),
     [
         (Any, "json", "NULLIF(json_typeof(\"c\"), 'null')"),
-        (Any, "jsonb", "NULLIF(jsonb_typeof(\"c\"), 'null')"),
+        (Any, "jsonb", "NULLIF(\"c\", 'null')"),
         (List[Any], "json_array", '"c"'),
     ],
 )

@@ -39,18 +39,16 @@ _NULL_NOT_COMPARED = (
 )
 
 
-# ``json`` has neither a comparison nor an order. A JSON null is a null here too: a caller reads both as null.
+# A JSON null is a null: a caller reads both as null. ``json`` has neither a comparison nor an order; a ``json`` value
+# that ``jsonb`` cannot hold is null-tested by its type, uncast.
 _COMPARED_AS: Dict[ValueForm, sql.SQL] = {
     "json": sql.SQL("NULLIF({}::jsonb, 'null')"),
     "jsonb": sql.SQL("NULLIF({}, 'null')"),
     "json_array": sql.SQL("{}::jsonb[]"),
 }
-
-# The kind of a value, by the function of its own type: a cast to ``jsonb`` fails on a ``json`` value that it cannot
-# hold, and one to ``json`` writes a ``jsonb`` value out whole.
 _NULL_TESTED_BY: Dict[ValueForm, sql.SQL] = {
     "json": sql.SQL("NULLIF(json_typeof({}), 'null')"),
-    "jsonb": sql.SQL("NULLIF(jsonb_typeof({}), 'null')"),
+    "jsonb": _COMPARED_AS["jsonb"],
 }
 
 
@@ -68,7 +66,7 @@ class Column(NamedTuple):
 
     @property
     def null_tested(self) -> sql.Composable:
-        """The column as ``IS NULL`` names it: a JSON null is one too, as a caller reads both as null."""
+        """The column as ``IS NULL`` names it."""
         form = self.value.form
         return _NULL_TESTED_BY[form].format(self.identifier) if form in _NULL_TESTED_BY else self.identifier
 

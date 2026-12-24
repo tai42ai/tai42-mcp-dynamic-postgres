@@ -98,6 +98,8 @@ async def test_a_json_null_is_compared_with_nothing_and_ordered_as_a_null(db, sq
             ({"meta": {"not_in": [1]}}, [4]),
             ({"meta": {"between": ["", 5]}}, [3]),
             ({"NOT": {"meta": {"eq": 1}}}, [4]),
+            ({"meta": {"is_null": True}}, [1, 2]),
+            ({"meta": {"is_null": False}}, [3, 4]),
         ):
             assert [row["id"] for row in await call("select_public_docs", where=where)] == ids, where
         for nulls, ids in (("FIRST", [1, 2, 3, 4]), ("LAST", [3, 4, 1, 2])):
