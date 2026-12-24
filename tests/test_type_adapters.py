@@ -1,5 +1,5 @@
-"""Unit tests for psycopg type-adapter registration: the vector loader, the text
-types, and the combined loader registration. The connection is stubbed.
+"""Unit tests for psycopg type-adapter registration: the vector loader and the text
+types, each without the other. The connection is stubbed.
 """
 
 import datetime
