@@ -6,13 +6,13 @@ the ones introspection hands to those generators, and the connections and error 
 
 import ast
 import re
+from collections import Counter
 from contextlib import asynccontextmanager
 
 import pytest
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from baseline import BASELINES, differences, numbered
 from package_source import source_modules
 from schema_builders import col, column_row, schema, table
 from tai42_mcp_dynamic_postgres.core import app
@@ -332,12 +332,26 @@ def test_an_error_that_does_not_surface_is_seen(source, swallowed):
     assert [entry for _, _, entry in handled_errors(ast.parse(source))] == [swallowed]
 
 
-def test_every_error_handler_surfaces_the_error_or_is_stated(request):
+def numbered(found):
+    """Return each text of ``found`` (text, place) as a one-line entry with its place; a repeated text is numbered."""
+    entries = {}
+    repeats = Counter()
+    for text, place in found:
+        entry = " ".join(text.split())
+        repeats[entry] += 1
+        entries[f"{entry} #{repeats[entry]}" if repeats[entry] > 1 else entry] = place
+    return entries
+
+
+def test_a_repeated_text_is_an_entry_of_its_own():
+    found = [("raise\n  x", "line 1"), ("raise x", "line 5"), ("raise y", "line 7"), ("raise x", "line 9")]
+    assert numbered(found) == {"raise x": "line 1", "raise x #2": "line 5", "raise y": "line 7", "raise x #3": "line 9"}
+
+
+def test_every_error_handler_surfaces_the_error_or_is_stated():
     doors = list(source_doors(handled_errors))
     assert doors
     swallowed = numbered((f"{place}: {text}", f"line {line}") for place, line, text in doors if text is not None)
     assert GOES_ON_BY_DESIGN.keys() - swallowed.keys() == set(), "stated, but it stands no more"
-    swallowed = {entry: place for entry, place in swallowed.items() if entry not in GOES_ON_BY_DESIGN}
-    baseline = BASELINES / "swallowed_errors.txt"
-    problems = differences(swallowed, baseline, update=request.config.getoption("update_baseline"))
-    assert not problems, "\n".join(problems)
+    unstated = [f"{entry}  ({place})" for entry, place in sorted(swallowed.items()) if entry not in GOES_ON_BY_DESIGN]
+    assert not unstated, "\n".join(unstated)

@@ -9,8 +9,7 @@ package; any other imported name is an object, and the same name read off it def
 The variable of a loop or of a ``with`` is not read: it names no definition. Tests and scripts are left out: their names
 are for their own file, but for a few shared helpers.
 
-An entry names one module that defines the name: the first repeat of a name is an entry for each of its two modules, a
-further copy is one more, and a copy removed takes its own entry away, or both when one definition is left.
+An entry names one module that defines the name, so a name with two owners is two entries.
 """
 
 import ast
@@ -23,7 +22,6 @@ from pathlib import PurePosixPath
 import pytest
 from pydantic_settings import BaseSettings, EnvSettingsSource
 
-from baseline import BASELINES, compare, differences, write_baseline
 from package_source import PACKAGE, source_modules
 
 DEFINITIONS = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
@@ -245,25 +243,6 @@ def entries_of(sources):
     return duplicate_entries(name_owners({path: ast.parse(source) for path, source in sources.items()}))
 
 
-@pytest.mark.parametrize(
-    ("before", "after", "said"),
-    [
-        pytest.param("abc", "abc", [], id="nothing changed"),
-        pytest.param("abc", "ab", ["STALE name x: c.py"], id="one copy of three removed"),
-        pytest.param("abc", "abcd", ["NEW name x: d.py  (line 1;"], id="a fourth copy"),
-        pytest.param("ab", "a", ["STALE name x: a.py", "STALE name x: b.py"], id="the last repeat removed"),
-        pytest.param("a", "ab", ["NEW name x: a.py  (line 1;", "NEW name x: b.py  (line 1;"], id="the first repeat"),
-    ],
-)
-def test_the_entries_a_copy_added_or_removed_changes(tmp_path, before, after, said):
-    baseline = tmp_path / "names.txt"
-    baseline.write_text("# What stands.\n")
-    write_baseline(entries_of({f"{module}.py": "x = 1" for module in before}), baseline)
-    lines = compare(entries_of({f"{module}.py": "x = 1" for module in after}), baseline)
-    assert len(lines) == len(said)
-    assert all(line.startswith(start) for line, start in zip(lines, said, strict=True))
-
-
 def test_a_name_is_a_module_when_the_package_has_its_file():
     reads = "from .one import held\nthing = held.thing"
     sources = {"gen/one/__init__.py": "held = 1", "gen/a.py": reads, "gen/b.py": reads}
@@ -327,10 +306,9 @@ def test_a_settings_class_counts_only_where_it_is_defined(request, source, names
     assert [settings.__name__ for settings in defined(source, request.node.name)] == names
 
 
-def test_no_public_name_or_setting_key_has_two_owners(request):
+def test_no_public_name_or_setting_key_has_two_owners():
     modules = dict(source_modules())
     owners = name_owners(modules) | setting_owners(modules)
     assert {name.split()[0] for name in owners} == {"name", "setting"}
-    baseline = BASELINES / "duplicate_names.txt"
-    problems = differences(duplicate_entries(owners), baseline, update=request.config.getoption("update_baseline"))
-    assert not problems, "\n".join(problems)
+    found = [f"{entry}  ({place})" for entry, place in sorted(duplicate_entries(owners).items())]
+    assert not found, "\n".join(found)

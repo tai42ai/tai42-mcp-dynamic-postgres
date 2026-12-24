@@ -1,2 +1,0 @@
-# The blocks of code that stand in two places today, one line per place:
-# `clone <digest of the text jscpd reports it shares with another copy>: <file>`; `#2` marks a file's second place.

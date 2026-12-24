@@ -1,1 +1,0 @@
-# The public names two modules or more define today, an entry for each such module: `<kind> <name>: <module>`.

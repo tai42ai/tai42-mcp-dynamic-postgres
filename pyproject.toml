@@ -153,14 +153,13 @@ convention = "google"
 "tests/**" = ["C901", "PLR0912", "PLR0915", "S101", "S102", "S104", "S105", "S106", "D"]
 # These CLI diagnostics report offenders on stdout.
 "scripts/check_file_size.py" = ["T201"]
-"scripts/baseline.py" = ["T201"]
 # It asks git, with fixed arguments.
 "scripts/version_only.py" = ["T201", "S603", "S607"]
 # They run the command of the package, with fixed arguments, in a process of its own.
 "tests/test_cli_runner.py" = ["S603"]
 "tests/test_integration_server.py" = ["S603"]
-# It runs jscpd, a tool of the environment, with fixed arguments.
-"scripts/check_duplicate_code.py" = ["S603"]
+# It runs jscpd, a tool of the environment, with fixed arguments, and prints what it finds.
+"scripts/check_duplicate_code.py" = ["T201", "S603"]
 "scripts/test_check_file_size.py" = ["S101", "C901", "PLR0912", "PLR0915", "D"]
 # A test is made of asserts, and its name says what a docstring would.
 "scripts/test_*.py" = ["S101", "D"]
@@ -204,8 +203,8 @@ ignore_names = [
     "qty",
     # pydantic-settings calls these and hands them their sources.
     "settings_customise_sources", "_load_env_vars", "dotenv_settings",
-    # pytest reads a module's marks, calls its hooks and runs a fixture that is autouse or named by `usefixtures`.
-    "pytestmark", "pytest_addoption", "own_settings", "shop", "interruptible", "table_per_type",
+    # pytest reads a module's marks and runs a fixture that is autouse or named by `usefixtures`.
+    "pytestmark", "own_settings", "shop", "interruptible", "table_per_type",
     # A test double repeats the signature it stands in for.
     "exc", "table_name",
 ]

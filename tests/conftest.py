@@ -7,14 +7,6 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
 
 
-def pytest_addoption(parser):
-    parser.addoption(
-        "--update-baseline",
-        action="store_true",
-        help="list what stands now in scripts/baselines: duplicate_names.txt, swallowed_errors.txt",
-    )
-
-
 @pytest.fixture
 def set_settings(monkeypatch):
     """Return a function that sets variables, or with None unsets them, and has the settings read again."""
