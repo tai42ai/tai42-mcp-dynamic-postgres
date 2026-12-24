@@ -47,7 +47,10 @@ def _is_filled_id(col: ColumnInfo) -> bool:
 
 
 class InsertGen(TableGen):
-    """Emits an ``insert`` tool and row model per writable table."""
+    """Emits an ``insert`` tool and row model per table the role may insert into.
+
+    One with no column left for the tool to give a value has none.
+    """
 
     def __init__(self, ignore_columns: Optional[List[str]] = None) -> None:
         """Configure the generator, excluding ``ignore_columns`` from the insert model.

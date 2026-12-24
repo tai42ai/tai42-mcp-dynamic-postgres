@@ -52,7 +52,11 @@ async def {func_name}(data: {model_name}, where: Optional[WhereFilter] = None) -
 
 
 class UpdateGen(TableGen):
-    """Emits an ``update`` tool and partial-update model per writable table."""
+    """Emits an ``update`` tool and partial-update model per table the role may update.
+
+    One with no column left for the tool to set has none. One the role may read no column of, to filter by,
+    has a tool only where unfiltered updates are allowed.
+    """
 
     def __init__(self, ignore_columns: Optional[List[str]] = None, allow_unfiltered: bool = False) -> None:
         """Configure the generator, excluding ``ignore_columns`` and optionally allowing unfiltered updates."""
