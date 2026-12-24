@@ -84,6 +84,11 @@ def test_value_form(sql_type, expected):
     assert value_form(sql_type) == expected
 
 
+@pytest.mark.parametrize("sql_type", ["vector", "vector[]"])
+def test_an_enum_is_bound_as_text_whatever_its_name(sql_type):
+    assert value_form(sql_type, is_enum=True) is None
+
+
 def test_pydantic_model_generation():
     name, code = sql_columns_to_pydantic_model("insert", "public.users", [("id", "int"), ("name", "Optional[str]")])
     assert name == "InsertRow_public_users"

@@ -15,8 +15,8 @@ DISTRIBUTION = "tai42-mcp-dynamic-postgres"
 async def lifespan(server: FastMCP) -> AsyncGenerator[None, None]:
     """Open the connection pool on startup and close it on shutdown.
 
-    Bound to the app lifespan, so the pool closes whenever the server stops,
-    whatever entry point (CLI, embedding host, tests) started it.
+    It closes the pool at an orderly stop of the server; the command closes it on
+    its other ways out.
     """
     await get_connection_pool()
     try:

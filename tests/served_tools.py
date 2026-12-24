@@ -6,6 +6,7 @@ from unittest.mock import patch
 from fastmcp import Client, FastMCP
 from psycopg import sql
 
+from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
 from tai42_mcp_dynamic_postgres.core import app
 from tai42_mcp_dynamic_postgres.database.connection import close_connection_pool, cursor
 from tai42_mcp_dynamic_postgres.gen import loader
@@ -20,13 +21,14 @@ async def run_sql(*statements):
 
 
 @asynccontextmanager
-async def database_set(name, value):
-    """Have every new connection to the database start with the setting ``name`` at ``value``."""
-    await run_sql(f"ALTER DATABASE test SET {name} = '{value}'")
+async def database_set(name, *values):
+    """Have every new connection to the database start with the setting ``name`` at ``values``."""
+    database = postgres_settings().db
+    await run_sql(f"ALTER DATABASE {database} SET {name} = {', '.join(f"'{value}'" for value in values)}")
     try:
         yield
     finally:
-        await run_sql(f"ALTER DATABASE test RESET {name}")
+        await run_sql(f"ALTER DATABASE {database} RESET {name}")
 
 
 async def stored(table="app.t"):

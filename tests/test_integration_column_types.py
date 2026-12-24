@@ -486,3 +486,43 @@ async def test_an_id_the_database_does_not_fill_is_asked_for():
     async with served() as call:
         assert await call("insert_app_t", params=[{"id": "k1", "n": "x"}]) == [{"id": "k1"}]
         assert await call("insert_app_s", params=[{"n": "x"}]) == 1
+
+
+@pytest.mark.usefixtures("schema")
+async def test_a_name_with_a_leading_underscore_or_of_a_keyword_works_on_every_verb_and_in_a_join():
+    await run_sql(
+        "DROP SCHEMA IF EXISTS _s CASCADE",
+        "CREATE SCHEMA _s",
+        'CREATE TABLE _s._raw (_id int PRIMARY KEY, "from" text, class text, "import" text, _ text, __x text)',
+        'CREATE TABLE _s."import" ("in" int PRIMARY KEY, _id int REFERENCES _s._raw)',
+    )
+    row = {"_id": 1, "from": "a", "class": "b", "import": "c", "_": "d", "__x": "e"}
+    async with served(select_joined=[["_s.import", "_s._raw"]]) as call:
+        assert await call("insert__s__raw", params=[row]) == [{"_id": 1}]
+        assert await call("insert__s_import", params=[{"in": 5, "_id": 1}]) == [{"in": 5}]
+        for name, value in row.items():
+            found = await call("select__s__raw", where={name: {"eq": value}}, order_by=[{"field": name}])
+            assert found == [row], name
+            joined = f"_s__raw_{name}"
+            (both,) = await call(
+                "select_joined__s_import__raw", where={joined: {"eq": value}}, order_by=[{"field": joined}]
+            )
+            assert both == {"_s_import_in": 5, "_s_import__id": 1} | {f"_s__raw_{key}": row[key] for key in row}
+        for name in row.keys() - {"_id"}:
+            assert await call("update__s__raw", data={name: "new"}, where={name: {"eq": row[name]}}) == 1
+            assert await call("select__s__raw", where={name: {"eq": "new"}}) != []
+        assert await call("delete__s_import", where={"in": {"eq": 5}}) == 1
+        assert await call("delete__s__raw", where={"class": {"eq": "new"}, "from": {"eq": "new"}}) == 1
+
+
+@pytest.mark.usefixtures("schema")
+async def test_an_enum_with_the_name_of_the_vector_type_is_bound_as_an_enum():
+    await run_sql("CREATE TYPE app.vector AS ENUM ('network', 'host')")
+    async with database_set("search_path", "app", "public"):
+        await run_sql("CREATE TABLE app.t (one app.vector, many app.vector[])")
+        async with served() as call:
+            assert await call("insert_app_t", params=[{"one": "network", "many": ["network", None]}]) == 1
+            assert await call("update_app_t", data={"one": "host"}, where={"one": {"eq": "network"}}) == 1
+            assert await call("select_app_t", where={"many": {"eq": ["network", None]}}) == [
+                {"one": "host", "many": ["network", None]}
+            ]

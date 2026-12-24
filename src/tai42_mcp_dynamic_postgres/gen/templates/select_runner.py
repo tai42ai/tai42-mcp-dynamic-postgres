@@ -29,8 +29,8 @@ async def run_select(
 ) -> List[Any]:
     """Append WHERE/ORDER BY/LIMIT/OFFSET to a base SELECT and execute it.
 
-    ``fields`` names the values of a row in the order ``query`` projects them:
-    PostgreSQL cuts a name to 63 bytes, so the names it sends back are not used.
+    ``fields`` names the values of a row in the order ``query`` projects them: the
+    query gives its columns no alias, so two of a join may come back under one name.
     Field names in ``where``/``order_by`` are validated against ``resolver``;
     values bind as parameters. Returns ``model`` instances if given, else dicts.
     A read issues no commit.

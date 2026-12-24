@@ -6,8 +6,10 @@ description: Configure and run the PostgreSQL MCP server — the PG_ and TOOLS_D
 Point the server at a PostgreSQL database and it introspects the schema and
 generates one typed MCP tool per DML operation per table. What the agent can reach
 is set by the PostgreSQL role you connect as: a table or column it has no right on
-gets no tool, and each verb exists only where the role holds it. The CLI flags below
-narrow that further.
+gets no tool, and each verb exists only where the role holds it. A view or a
+materialized view gets `select` alone, whatever the role's rights; a foreign table, and
+the tables and views an extension brings, get no tool. The CLI flags below narrow that
+further.
 Connect as a dedicated least-privilege role, never a superuser.
 
 ## Connection settings
@@ -19,7 +21,8 @@ setting.
 
 A variable that is not in the environment is read from a `.env` file in the folder
 the server is started in. No other folder is searched, and other names in the file
-are ignored.
+are ignored, except those that start with `FASTMCP_`: FastMCP, which the server runs on,
+reads its own settings from the same file.
 
 To demand TLS, set `PGSSLMODE`, such as `require`, in the environment of the server's
 process; in the `.env` file it is one of the ignored names.
@@ -49,7 +52,7 @@ The flags decide which tools are generated and how permissive they are.
 | `--allow-unfiltered` | off | Allow `update`/`delete` to run without a `WHERE` filter (affects every row). Off means unfiltered writes raise. |
 | `--select-joined public.a,public.b` | — | Generate a joined select over the given tables, each named with its schema (repeatable). They are joined on their foreign keys; where two tables have more than one between them, the first by constraint name is used, the tool's description says which columns it joins on, and the start logs a warning. |
 | `--ignore-insert-column` | `id`, where the database fills it | Column to exclude from insert inputs (repeatable). Given, it replaces the default. |
-| `--ignore-update-column` | `id` | Column to exclude from update inputs (repeatable). |
+| `--ignore-update-column` | `id` | Column to exclude from update inputs (repeatable). Given, it replaces the default. |
 | `--ignore-select-column` | — | Column to exclude from select output models (repeatable). |
 | `--ignore-select-joined-column` | — | Column to exclude from joined select models (repeatable). |
 | `-t, --transport` | `stdio` | `stdio`, `http`, `sse`, or `streamable-http`. |
@@ -179,6 +182,10 @@ on, whether or not its `search_path` names it.
                           "distance": "cosine",   // l2 | inner_product | cosine
                           "threshold": 0.5 } } }
 ```
+
+A row matches when its distance is below `threshold`. The distance is the one pgvector's
+operator gives, and for `inner_product` that is the negative of the product: a threshold
+of `-0.8` matches the rows whose product is above `0.8`.
 
 ## Docker
 

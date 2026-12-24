@@ -115,6 +115,24 @@ async def test_no_overwrite_serves_the_tools_that_are_there():
     assert "select_shop_extra" in await served_tools()
 
 
+@pytest.mark.usefixtures("shop")
+async def test_a_start_that_a_column_stops_is_reported_once():
+    await run_sql("ALTER TABLE shop.parts ADD words tsvector")
+    ended = subprocess.run(COMMAND, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
+    assert ended.returncode == 1
+    assert ended.stderr.count("Column 'words' of table 'shop.parts'") == 1
+    assert "database connection" not in ended.stderr
+
+
+@pytest.mark.usefixtures("shop")
+async def test_a_value_postgresql_refuses_is_reported_once_by_the_server(tmp_path):
+    log = tmp_path / "server.log"
+    async with server(log_file=log) as client:
+        with pytest.raises(ToolError, match="out of range"):
+            await client.call_tool("select_shop_parts", {"where": {"id": {"eq": 2**40}}})
+    assert log.read_text().count("Traceback (most recent call last)") == 1
+
+
 async def test_vector_columns_work_for_a_role_whose_search_path_misses_the_extension(db, set_settings):
     await run_sql(
         "DROP SCHEMA IF EXISTS app CASCADE",

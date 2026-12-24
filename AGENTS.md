@@ -23,6 +23,7 @@ the `commitlint` check.
 uv sync --locked --python 3.13 --extra dev
 uv run ruff check .
 uv run ruff format --check .
+uv run python scripts/check_file_size.py
 uv run pyright
 uv run --python 3.13 pytest --cov --cov-report=term-missing
 bash scripts/whole_repo_checks.sh

@@ -1,5 +1,6 @@
 """Generate the tool files of a start and register their tools on the app."""
 
+import logging
 import sys
 from importlib.abc import FileLoader, SourceLoader
 from importlib.util import module_from_spec, spec_from_file_location
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 from tai42_mcp_dynamic_postgres import tools
+from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
 from tai42_mcp_dynamic_postgres.core import app as app_module
 from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen
 from tai42_mcp_dynamic_postgres.gen.builders.delete_gen import DeleteGen
@@ -16,6 +18,8 @@ from tai42_mcp_dynamic_postgres.gen.builders.select_joined_gen import SelectJoin
 from tai42_mcp_dynamic_postgres.gen.builders.update_gen import UpdateGen
 from tai42_mcp_dynamic_postgres.gen.folder import tools_folder
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import TableInfo, introspect_schema
+
+_logger = logging.getLogger(__name__)
 
 # Tool names this loader registered on the shared app, keyed by generated-module
 # name. Tracked so a repeat ``load_dynamic_tools`` call can refresh or deregister a
@@ -66,10 +70,31 @@ def _check_select_joined_name_collisions(gen: SelectJoinedGen, tables: Dict[str,
         if name in seen:
             raise ValueError(
                 f"Select-joined name collision: groups {seen[name]} and {group} both derive the tool "
-                f"and model name {name!r}, so one join tool would silently overwrite the other. Rename "
-                f"or restructure one of the groups so their flattened schema_table names differ."
+                f"and model name {name!r}, so one join tool would silently overwrite the other. The name holds "
+                f"the schema of a group's first table and the names of all its tables, without their schemas: "
+                f"start one of the groups with another table, or rename a table."
             )
         seen[name] = group
+
+
+def _warn_of_unknown_columns(gen_list: List[BaseGen], tables: Dict[str, TableInfo]) -> None:
+    """Name in one warning the columns to leave out that no table has.
+
+    ``id`` is not named: updates leave it out by default, whether a table has it or not.
+    """
+    known = {"id"} | {col.name for info in tables.values() for col in info.columns}
+    unknown = [
+        f"--ignore-{gen.prefix.replace('_', '-')}-column {name}"
+        for gen in gen_list
+        for name in gen.ignore_columns
+        if name not in known
+    ]
+    if unknown:
+        _logger.warning(
+            "No table that gets a tool has a column of this name that the connected role (PG_USER) may use, so nothing "
+            "is left out: %s",
+            ", ".join(unknown),
+        )
 
 
 def _build_generators(
@@ -111,6 +136,7 @@ async def _generate_tool_files(gen_list: List[BaseGen], folder: Path, overwrite:
         for gen in to_generate:
             if isinstance(gen, SelectJoinedGen):
                 _check_select_joined_name_collisions(gen, tables)
+        _warn_of_unknown_columns(to_generate, tables)
         for gen in to_generate:
             gen.generate_file(folder, tables, fks)
 
@@ -178,7 +204,7 @@ async def load_dynamic_tools(
     used as they are. With no ``ignore_insert_columns``, an ``id`` the database
     fills is left out of the insert tools. Safe to call again in the same
     process: every module is imported anew and tools of no-longer-generated
-    modules are deregistered.
+    modules are deregistered. A load that leaves no tool warns.
     """
     gen_list = _build_generators(
         readonly,
@@ -200,3 +226,12 @@ async def load_dynamic_tools(
     )
     await _generate_tool_files(gen_list, folder, overwrite)
     await _import_and_track_tools(gen_list, folder)
+    if not any(_registered_tools.values()):
+        settings = postgres_settings()
+        _logger.warning(
+            "The server has no tool: with these options there is none for what the role %r (PG_USER) may use in the "
+            "database %r (PG_DB). Check both names, and the rights the role was granted. A foreign table, and "
+            "the tables and views an extension brings, get no tool.",
+            settings.user,
+            settings.db,
+        )

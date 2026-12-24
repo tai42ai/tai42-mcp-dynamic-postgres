@@ -111,6 +111,19 @@ async def test_a_joined_column_whose_name_is_longer_than_postgresql_takes_keeps_
             assert (row[first], row[second], row["public_payer_id"]) == ("mail", "phone", 7)
 
 
+async def test_a_threshold_of_inner_product_is_the_negative_of_the_product(db):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.points",
+        "CREATE TABLE public.points (id int PRIMARY KEY, at vector(2))",
+        "INSERT INTO public.points VALUES (1, '[1,0]'), (2, '[0,1]'), (3, '[-1,0]')",
+    )
+    async with served() as call:
+        described = call.tools["select_public_points"].inputSchema["$defs"]["KnnOp"]["description"]
+        assert "a threshold of -0.8 keeps the rows whose inner product is above 0.8" in " ".join(described.split())
+        where = {"at": {"knn": {"query": [1, 0], "distance": "inner_product", "threshold": -0.8}}}
+        assert [row["id"] for row in await call("select_public_points", where=where)] == [1]
+
+
 async def test_a_knn_order_runs_in_the_direction_of_its_item(db):
     await run_sql(
         "DROP TABLE IF EXISTS public.points",

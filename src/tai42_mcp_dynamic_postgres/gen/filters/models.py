@@ -6,7 +6,11 @@ from pydantic import BaseModel, Field, RootModel, model_validator
 
 
 class KnnOp(BaseModel):
-    """Vector nearest-neighbour operator: query vector, distance metric, and threshold."""
+    """Keeps the rows whose distance to the query vector is below the threshold.
+
+    The distance of ``inner_product`` is the negative of the inner product: a threshold of -0.8 keeps the rows
+    whose inner product is above 0.8.
+    """
 
     model_config = {"extra": "forbid"}
 

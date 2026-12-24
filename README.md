@@ -73,8 +73,9 @@ uvx --from ../tai42-mcp-dynamic-postgres tai42-mcp-dynamic-postgres
 
 Full reference — every connection and pooling variable, the CLI scoping flags,
 stdio and HTTP transport wiring, the generated-tool surface, `WhereFilter`
-filtering, and pgvector search — lives on the plugin's documentation page. See
-also [SECURITY.md](SECURITY.md) before deploying.
+filtering, and pgvector search — lives on the plugin's
+[documentation page](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/src/tai42_mcp_dynamic_postgres/docs/index.mdx).
+See also [SECURITY.md](SECURITY.md) before deploying.
 
 ## Development
 

@@ -23,8 +23,8 @@ async def select_joined_tmpl(
     are the aliases of ``select_items``, by which ``columns`` names each column too.
     """
     # Every exposed column is projected explicitly (ignored columns are already
-    # absent from ``select_items``); an empty projection would build an invalid
-    # ``SELECT`` with no columns, so fail loudly instead.
+    # absent from ``select_items``); a ``SELECT`` with no columns would answer
+    # rows that hold nothing, so fail loudly instead.
     if not select_items:
         raise ValueError("Refusing to build a joined SELECT with no columns to project.")
     # The SELECT list, FROM table, and every JOIN identifier are emitted as

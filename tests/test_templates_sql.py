@@ -10,6 +10,7 @@ import pytest
 from psycopg.types.json import Json
 from pydantic import BaseModel, Field
 
+from given_row import given_row
 from row_arguments import row_arguments
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
@@ -110,68 +111,39 @@ async def test_insert_exact_sql_and_params(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,), (2,)])
-    result = await insert_tmpl("public.items", NAME | QTY, [("a", 1), ("b", 2)], key=ItemKey)
+    rows = [given_row(name="a", qty=1), given_row(name="b", qty=2)]
+    result = await insert_tmpl("public.items", NAME | QTY, rows, key=ItemKey)
     assert rendered(cap) == ('INSERT INTO "public"."items" ("name", "qty") VALUES (%s, %s), (%s, %s)  RETURNING "id"')
     assert cap["params"] == ["a", "1", "b", "2"]
     assert [key.column_id for key in result] == [1, 2]
 
 
-async def test_insert_default_column_emits_default_keyword(capture):
+async def test_insert_writes_default_for_a_column_not_given_and_null_for_a_null_given(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
-    cap = capture(rows=[(5,)])
-    # id omitted (not in the provided set) with a DB default -> DEFAULT keyword.
-    await insert_tmpl(
-        "public.t",
-        ID | NAME,
-        [(None, "a")],
-        default_columns=["id"],
-        key=ItemKey,
-        provided_fields=[{"name"}],
-    )
-    assert "(DEFAULT, %s)" in rendered(cap)
-    assert cap["params"] == ["a"]
+    cap = capture(rows=[(5,), (6,)])
+    await insert_tmpl("public.t", ID | NAME, [given_row(name="a"), given_row(id=None, name="b")], key=ItemKey)
+    assert "VALUES (DEFAULT, %s), (%s, %s)" in rendered(cap)
+    assert cap["params"] == ["a", None, "b"]
 
 
-async def test_insert_explicit_null_overrides_default(capture):
+async def test_insert_binds_each_value_to_its_column_whatever_the_order_of_the_row(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
-    cap = capture(rows=[(5,)])
-    # id explicitly sent as None (in the provided set) -> NULL binds, not DEFAULT,
-    # even though id has a database default.
-    await insert_tmpl(
-        "public.t",
-        ID | NAME,
-        [(None, "a")],
-        default_columns=["id"],
-        key=ItemKey,
-        provided_fields=[{"id", "name"}],
-    )
-    assert "DEFAULT" not in rendered(cap)
-    assert rendered(cap).count("%s") == 2
-    assert cap["params"] == [None, "a"]
-
-
-async def test_insert_provided_fields_none_binds_all(capture):
-    from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
-
-    cap = capture(rows=[(5,)])
-    # Without provided_fields every listed column is treated as supplied, so a
-    # default column is never emitted as DEFAULT.
-    await insert_tmpl("public.t", ID | NAME, [(3, "a")], default_columns=["id"], key=ItemKey)
-    assert "DEFAULT" not in rendered(cap)
-    assert cap["params"] == ["3", "a"]
+    cap = capture(rows=[(1,)])
+    await insert_tmpl("public.items", NAME | QTY, [given_row(qty=1, name="a")], key=ItemKey)
+    assert cap["params"] == ["a", "1"]
 
 
 async def test_insert_json_column_wrapped_array_not_wrapped(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.d", {"meta": ColumnValue(Any, "json")}, [({"k": 1},)], key=ItemKey)
+    await insert_tmpl("public.d", {"meta": ColumnValue(Any, "json")}, [given_row(meta={"k": 1})], key=ItemKey)
     assert isinstance(cap["params"][0], Json)
 
     cap = capture(rows=[(1,)])
-    await insert_tmpl("public.d", {"tags": ColumnValue(list[str])}, [(["a", "b"],)], key=ItemKey)
+    await insert_tmpl("public.d", {"tags": ColumnValue(list[str])}, [given_row(tags=["a", "b"])], key=ItemKey)
     # An array is a list, which psycopg adapts (never JSON-wrapped).
     assert cap["params"] == [["a", "b"]]
 
@@ -181,7 +153,7 @@ async def test_insert_binds_a_null_of_a_json_column_as_sql_null_and_each_item_of
 
     cap = capture(rows=[(1,)])
     columns = {"meta": ColumnValue(Any, "json"), "tags": ColumnValue(list[Any], "json_array")}
-    await insert_tmpl("public.d", columns, [(None, ["1", None])])
+    await insert_tmpl("public.d", columns, [given_row(meta=None, tags=["1", None])])
     meta, (item, null) = cap["params"]
     assert (meta, item.obj, null) == (None, "1", None)
 
@@ -190,7 +162,7 @@ async def test_insert_no_pk_returns_rowcount(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rowcount=3)
-    result = await insert_tmpl("public.log", {"msg": ColumnValue(str)}, [("x",)], key=None)
+    result = await insert_tmpl("public.log", {"msg": ColumnValue(str)}, [given_row(msg="x")], key=None)
     assert "RETURNING" not in rendered(cap)
     assert result == 3
 
@@ -199,7 +171,8 @@ async def test_insert_returns_a_composite_key_as_one_row(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1, 2)])
-    result = await insert_tmpl("public.link", {"a": ColumnValue(int), "b": ColumnValue(int)}, [(1, 2)], key=LinkKey)
+    columns = {"a": ColumnValue(int), "b": ColumnValue(int)}
+    result = await insert_tmpl("public.link", columns, [given_row(a=1, b=2)], key=LinkKey)
     assert 'RETURNING "a", "b"' in rendered(cap)
     assert [(key.column_a, key.column_b) for key in result] == [(1, 2)]
 
@@ -216,8 +189,8 @@ async def test_insert_rogue_column_key_is_quoted(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(1,)])
-    columns = {"ok": ColumnValue(int), 'evil"; DROP TABLE x; --': ColumnValue(int)}
-    await insert_tmpl("public.t", columns, [(1, 2)], key=ItemKey)
+    rogue = 'evil"; DROP TABLE x; --'
+    await insert_tmpl("public.t", {rogue: ColumnValue(int)}, [given_row(**{rogue: 2})], key=ItemKey)
     # The rogue name is emitted only as a quoted identifier (inner quote doubled).
     assert '"evil""; DROP TABLE x; --"' in rendered(cap)
 

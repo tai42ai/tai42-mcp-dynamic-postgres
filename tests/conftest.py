@@ -35,8 +35,8 @@ def set_settings(monkeypatch):
 def own_settings(set_settings, monkeypatch, tmp_path):
     """Start each test in a folder of its own, its tools folder too, with these settings and none of the shell's."""
     monkeypatch.chdir(tmp_path)
-    # The settings are read whatever the case of a variable's name.
-    shell = {name: None for name in os.environ if name.upper().startswith("PG_") or name.upper() == "TOOLS_DIR"}
+    # libpq reads names of its own, such as PGTZ; the settings are read whatever the case of a variable's name.
+    shell = {name: None for name in os.environ if name.upper().startswith("PG") or name.upper() == "TOOLS_DIR"}
     own = {"PG_DB": "test_db", "PG_USER": "test_user", "PG_PASSWORD": "test_password", "TOOLS_DIR": str(tmp_path)}
     set_settings(**shell | own)
 

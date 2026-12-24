@@ -71,6 +71,7 @@ uv venv --python 3.13
 uv pip install --no-sources --editable ".[dev,test-integration]"
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
+uv run --no-sync python scripts/check_file_size.py
 uv run --no-sync pyright
 uv run --no-sync pytest --cov --cov-report=term-missing                 # unit tests
 bash scripts/whole_repo_checks.sh       # duplicates, import layers, guarded doors, dead code
@@ -78,7 +79,8 @@ uv run --no-sync pytest -m integration  # tests against a real PostgreSQL (needs
 ```
 
 `scripts/whole_repo_checks.sh` fails on anything new it finds; `scripts/baselines/`
-lists what already stands. A new package under `src/` gets its place in the layers of
+lists what may stand, and `GOES_ON_BY_DESIGN` in `tests/test_every_door.py` the error
+handlers that are right to go on. A new package under `src/` gets its place in the layers of
 `[tool.importlinter]` in `pyproject.toml`.
 
 Before any commit, run a secret scan over `src/` and `tests/` (e.g.

@@ -129,7 +129,7 @@ async def runner(
     multiple=True,
     default=["id"],
     show_default=True,
-    help="Columns to ignore when generating update functions.",
+    help="Columns to ignore when generating update functions. Given, it replaces the default.",
 )
 @click.option(
     "--ignore-select-joined-column",

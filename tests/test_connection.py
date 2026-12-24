@@ -147,23 +147,6 @@ async def test_original_read_error_not_masked_by_failed_reset(fake_pool):
     assert pool.returned is pool.conn
 
 
-async def test_get_async_connection_logs_traceback_on_error(fake_pool, caplog):
-    import logging
-
-    class _BoomPool(_FakePool):
-        async def getconn(self):
-            raise RuntimeError("getconn failed")
-
-    fake_pool.AsyncConnectionPool = _BoomPool
-    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="getconn failed"):
-        async with fake_pool.get_async_connection():
-            pass
-    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
-    # logging.exception attaches the traceback; logging.error(e) would not.
-    assert errors
-    assert errors[0].exc_info is not None
-
-
 async def test_pool_open_failure_closes_partial_pool(fake_pool):
     created = []
 

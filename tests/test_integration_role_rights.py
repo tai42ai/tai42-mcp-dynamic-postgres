@@ -78,6 +78,42 @@ async def test_a_type_without_a_mapping_stops_the_start_until_the_role_loses_the
         assert await call("select_app_docs") == []
 
 
+async def test_a_view_of_an_extension_has_no_tool_and_stops_no_start(as_agent):
+    # The extension grants its view, which has a column of type oid, to PUBLIC.
+    await as_agent(
+        "CREATE EXTENSION pg_stat_statements SCHEMA app",
+        "CREATE TABLE app.ev (id int)",
+        "CREATE VIEW app.calls AS SELECT query FROM app.pg_stat_statements",
+        "GRANT SELECT ON app.ev, app.calls TO agent",
+    )
+    async with served() as call:
+        assert set(call.tools) == {"select_app_ev", "select_app_calls"}
+
+
+async def test_a_join_of_a_table_that_has_no_select_tool_says_which_have_none(as_agent):
+    await as_agent(
+        "CREATE TABLE app.ev (id int)",
+        "CREATE TABLE app.brought (id int)",
+        "CREATE EXTENSION hstore SCHEMA app",
+        "ALTER EXTENSION hstore ADD TABLE app.brought",
+        "CREATE FOREIGN DATA WRAPPER elsewhere",
+        "CREATE SERVER elsewhere FOREIGN DATA WRAPPER elsewhere",
+        "CREATE FOREIGN TABLE app.far (id int) SERVER elsewhere",
+        "CREATE TABLE app.unread (id int)",
+        "GRANT SELECT ON app.ev, app.brought, app.far TO agent",
+    )
+    for name in ("app.brought", "app.far", "app.unread"):
+        with pytest.raises(ValueError, match="has no select tool") as refusal:
+            async with served(select_joined=[["app.ev", name]]):
+                pass
+        message = str(refusal.value)
+        assert message.startswith(f"--select-joined names '{name}', which has no select tool. ")
+        assert message.endswith(
+            " A table is named with its schema, as in public.events, and has one only where the connected "
+            "role (PG_USER) may SELECT from it; a foreign table and a table an extension brings have none."
+        )
+
+
 async def test_a_search_path_without_the_schemas_of_the_types_changes_no_tool(as_agent):
     await as_agent(
         "CREATE TYPE hidden.state AS ENUM ('new')",

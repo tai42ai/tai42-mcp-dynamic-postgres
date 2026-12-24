@@ -76,8 +76,13 @@ def sql_type_to_python_type(sql_type: str, nullable: bool, is_enum: bool = False
     return f"Optional[{py_type}]" if nullable else py_type
 
 
-def value_form(sql_type: str) -> Optional[ValueForm]:
-    """Return the form in which a value of the type is bound, or None where it is bound as text."""
+def value_form(sql_type: str, is_enum: bool = False) -> Optional[ValueForm]:
+    """Return the form in which a value of the type is bound, or None where it is bound as text.
+
+    ``is_enum`` tells what it tells ``sql_type_to_python_type``: an enum is bound as text whatever its name.
+    """
+    if is_enum:
+        return None
     scalar, is_array = _split_array(sql_type)
     if scalar in _JSON_TYPES:
         return "json_array" if is_array else "json"

@@ -1,14 +1,20 @@
 """The authored tai-plugin.yml validates as a contract-less mcp-server spec, both
-copies stay in sync, and its mcp.env markers name every setting of the server,
-each that has a default with that default.
+copies stay in sync, and its mcp.env markers name every setting of the server and
+the libpq variables the docs tell a user to set, each that has a default with that default.
 """
 
 from __future__ import annotations
 
+import os
+import sys
 import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
+from psycopg import pq
 from tai42_contract.plugins import PluginItemKind, PluginSpec
 from tai42_kit.plugins import validate_docs
 from tai42_kit.utils.data.env_markers import parse_env_marker, scan_env_marker_refs
@@ -22,6 +28,9 @@ _PACKAGED_SPEC = _REPO_ROOT / "src" / "tai42_mcp_dynamic_postgres" / "tai-plugin
 # Per-deployment values that must be supplied (bare `${VAR}` markers); every other
 # marker carries the server's own default.
 _REQUIRED_VARS = {"PG_DB", "PG_USER", "PG_PASSWORD"}
+
+# Read by libpq in the server's process, not by the server's settings.
+LIBPQ_VARIABLES = {"PGSSLMODE"}
 
 
 def _spec() -> PluginSpec:
@@ -74,7 +83,8 @@ def test_every_setting_is_forwarded_and_a_default_is_the_servers_own(set_setting
     assert mcp is not None
     forwarded = {ref.var: ref.default for ref in scan_env_marker_refs(mcp.env)}
     fields = PostgresSettings.model_fields.items()
-    assert forwarded.keys() == {str(field.validation_alias or f"PG_{name.upper()}") for name, field in fields}
+    settings_vars = {str(field.validation_alias or f"PG_{name.upper()}") for name, field in fields}
+    assert forwarded.keys() == settings_vars | LIBPQ_VARIABLES
     assert {name for name, default in forwarded.items() if default is None} == _REQUIRED_VARS
 
     def read(**variables: str | None) -> dict:
@@ -84,6 +94,39 @@ def test_every_setting_is_forwarded_and_a_default_is_the_servers_own(set_setting
 
     defaults = {name: default for name, default in forwarded.items() if default is not None}
     assert read(**defaults) == read(**dict.fromkeys(defaults))
+
+
+def test_a_libpq_variable_is_forwarded_with_libpqs_own_default() -> None:
+    mcp = _spec().provides[0].mcp
+    assert mcp is not None
+    forwarded = {ref.var: ref.default for ref in scan_env_marker_refs(mcp.env)}
+    own = {option.envvar.decode(): option.compiled for option in pq.Conninfo.get_defaults() if option.envvar}
+    for name in LIBPQ_VARIABLES:
+        default = own[name]
+        assert default is not None
+        assert forwarded.get(name) == default.decode()
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("db")
+@pytest.mark.parametrize("sslmode", [None, "require"])
+async def test_tls_demanded_of_the_launching_process_is_demanded_of_the_database(set_settings, tmp_path, sslmode):
+    # The test's database offers no TLS.
+    set_settings(PGSSLMODE=sslmode)
+    mcp = _spec().provides[0].mcp
+    assert mcp is not None
+    env = {ref.var: os.environ.get(ref.var, ref.default or "N/A") for ref in scan_env_marker_refs(mcp.env)}
+    log = tmp_path / "server.log"
+    command = [sys.executable, "-m", "tai42_mcp_dynamic_postgres.cli.main"]
+    server = Client(StdioTransport(command[0], command[1:], env=env, log_file=log))
+    if sslmode is None:
+        async with server:
+            await server.ping()
+        return
+    with pytest.raises(Exception, match="closed"):
+        async with server:
+            await server.ping()
+    assert "server does not support SSL, but SSL was required" in log.read_text()
 
 
 def test_packaged_copy_is_identical_to_the_root_spec() -> None:

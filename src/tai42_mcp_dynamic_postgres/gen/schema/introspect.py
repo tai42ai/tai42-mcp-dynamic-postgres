@@ -1,6 +1,5 @@
 """Introspect a live PostgreSQL schema into table, column, and foreign-key models."""
 
-import keyword
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
@@ -80,35 +79,33 @@ class TableInfo:
 # ordered to line up positionally, so composite keys join correctly.
 ForeignKey = Tuple[str, List[str], str, List[str]]
 
-# Names become Python function/field names and identifiers in generated SQL, so
-# they must be valid, non-reserved identifiers. Leading-underscore names are also
-# rejected: Pydantic v2 treats them as private attributes, silently dropping the
-# column.
-_SAFE_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+# Names are written into the generated source, in its string literals and as the end of its Python names, so one with a
+# quote, a space, a semicolon or any other sign never reaches it. No Python name there is a table's or column's alone:
+# each has a prefix, so a leading underscore or a Python keyword is safe.
+_SAFE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 # How a table or column gets no tool.
 _LEAVE_OUT = (
-    "only what the connected role (PG_USER) may use gets a tool, so give it no right on the table, or grant it the "
-    "table's other columns by name, as in GRANT SELECT (id, name) ON app.events TO agent. A right that comes from "
-    "ownership, a superuser, another role or PUBLIC counts too."
+    "only what the connected role (PG_USER) may use gets a tool, so give it no right on the table, or take back "
+    "its rights on the whole table and grant it the other columns by name, as in REVOKE ALL ON app.events FROM agent; "
+    "GRANT SELECT (id, name) ON app.events TO agent. A right that comes from ownership, a superuser, another role or "
+    "PUBLIC counts too."
 )
 
 
-def _require_safe_identifier(kind: str, name: str) -> None:
-    # Reject only hard keywords; soft keywords (match, case, type) stay valid
-    # identifiers and are common column names.
-    if not _SAFE_IDENTIFIER.fullmatch(name) or keyword.iskeyword(name):
+def _require_safe_identifier(kind: str, name: str, owner: str = "") -> None:
+    if not _SAFE_IDENTIFIER.fullmatch(name):
         raise ValueError(
-            f"Unsupported {kind} name {name!r}: tool generation requires identifiers that are valid, "
-            f"non-reserved Python names that start with a letter ([A-Za-z][A-Za-z0-9_]*); a "
-            f"leading-underscore name would become a Pydantic private attribute and silently drop the "
-            f"column. Rename it, or leave it out: {_LEAVE_OUT}"
+            f"Unsupported {kind} name {name!r}{owner}: tool generation requires names of the letters A to Z, digits "
+            f"and underscores that do not start with a digit ([A-Za-z_][A-Za-z0-9_]*). Rename it, or leave it out: "
+            f"{_LEAVE_OUT}"
         )
 
 
 # Ordinary ('r'), partitioned ('p'), view ('v'), and materialized view ('m')
-# relations, temporary ones aside, with the columns the role holds any right on.
+# relations, with the columns the role holds any right on. Temporary ones are left out, and those an extension made:
+# they are its own, and it may grant them to PUBLIC, which only their owner can take back.
 # has_default covers explicit DEFAULTs and identity columns, so those columns can
 # be omitted on insert. is_enum speaks of the elements where the type is an array.
 # A type is named without its modifier, which may stand anywhere in the name: numeric(10,2),
@@ -134,6 +131,11 @@ _COLUMN_QUERY = """
         CROSS JOIN LATERAL (SELECT a.attgenerated = '' AND a.attidentity <> 'a' AS writable) own
     WHERE c.relkind IN ('r', 'p', 'v', 'm')
       AND c.relpersistence <> 't'
+      AND NOT EXISTS (
+          SELECT FROM pg_depend d
+          WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+            AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+      )
       AND a.attnum > 0
       AND NOT a.attisdropped
       AND n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -187,9 +189,9 @@ def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
     tables: Dict[str, TableInfo] = {}
     for schema, table, kind, may_delete, column, col_type, is_enum, notnull, has_default, *rights in rows:
         _require_safe_identifier("schema", schema)
-        _require_safe_identifier("table", table)
-        _require_safe_identifier("column", column)
+        _require_safe_identifier("table", table, f" of schema {schema!r}")
         key = f"{schema}.{table}"
+        _require_safe_identifier("column", column, f" of table {key!r}")
         try:
             python_type = sql_type_to_python_type(col_type, nullable=not notnull, is_enum=is_enum)
         except ValueError as error:
@@ -203,7 +205,7 @@ def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
             ColumnInfo(
                 name=column,
                 python_type=python_type,
-                form=value_form(col_type),
+                form=value_form(col_type, is_enum),
                 has_default=has_default,
                 nullable=not notnull,
                 readable=readable,

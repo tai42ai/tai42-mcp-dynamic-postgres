@@ -195,9 +195,7 @@ ignore_decorators = ["@model_validator", "@field_validator"]
 ignore_names = [
     # pydantic reads a model's configuration, and `model_dump` reads the filter operators.
     "model_config",
-    "eq", "ne", "gt", "gte", "lt", "lte", "like", "not_like", "ilike", "not_ilike", "in_", "not_in", "between", "is_null",
-    # Only generated code names the types of its models.
-    "Date", "Numeric", "Real", "Time", "Timestamp", "Timestamptz", "Timetz",
+    "eq", "ne", "gt", "gte", "lt", "lte", "like", "not_like", "ilike", "not_ilike", "in_", "not_in", "between",
     # pydantic hands a validator its class.
     "cls",
     # pydantic fills the fields of the tests' row models.

@@ -77,8 +77,9 @@ class SelectJoinedGen(BaseGen):
         for t in group:
             if t not in tables or not tables[t].readable:
                 raise ValueError(
-                    f"--select-joined names {t!r}, which is no table the connected role may read. Tables are named "
-                    "with their schema, as in public.events."
+                    f"--select-joined names {t!r}, which has no select tool. A table is named with its schema, "  # noqa: S608 - a message, not a query
+                    "as in public.events, and has one only where the connected role (PG_USER) may SELECT from it; a "
+                    "foreign table and a table an extension brings have none."
                 )
         schema_name = tables[group[0]].schema
         table_names = "_".join(tables[g].name for g in group)
@@ -103,7 +104,10 @@ class SelectJoinedGen(BaseGen):
             joined = group[:position]
             found = next(filter(None, (self.join_conditions(prev, t, fks) for prev in joined)), None)
             if not found:
-                raise ValueError(f"No foreign key relationship found to join {t} with any of {joined}")
+                raise ValueError(
+                    f"No foreign key relationship found to join {t} with any of {joined}: there is none, or the "
+                    "connected role (PG_USER) may not SELECT every column of it in both tables."
+                )
             used, *others = found
             if others:
                 _logger.warning(

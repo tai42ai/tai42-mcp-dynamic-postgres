@@ -105,9 +105,6 @@ async def get_async_connection() -> AsyncGenerator[AsyncConnection[Any], None]:
         conn = await pool.getconn()
         await conn.set_autocommit(True)
         yield conn
-    except Exception:
-        logger.exception("Error acquiring or using a pooled database connection")
-        raise
     finally:
         if conn is not None and pool is not None:
             # Reset autocommit to the pool default so a later write checkout stays

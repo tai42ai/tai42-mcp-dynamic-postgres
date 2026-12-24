@@ -33,6 +33,11 @@ def generated(gen, tables=TABLES, fks=FKS):
     return code
 
 
+def assert_joins(code, *joins):
+    """Check that the one joined tool of ``code`` hands exactly ``joins`` to the runtime helper."""
+    assert f"\n        {list(joins)!r},\n        where,\n" in code
+
+
 def test_all_generators_compile():
     for gen in (
         SelectGen(),
@@ -95,11 +100,11 @@ def test_select_joined_all_columns_ignored_skips_tool():
     assert "async def select_joined_" not in code
 
 
-def test_insert_threads_provided_fields():
-    code = generated(InsertGen())
-    # What each row gives is threaded so omitted -> DEFAULT and explicit null -> NULL.
-    assert "provided_fields = [given_values(row).keys() for row in rows]" in code
-    assert "provided_fields=provided_fields" in code
+def test_insert_names_the_fields_of_a_row_and_no_order():
+    assert (
+        "params: List of `InsertRow_public_users` objects, one per row, with the fields: name, org_id\n"
+        in generated(InsertGen())
+    )
 
 
 def test_select_tool_exposes_offset():
@@ -141,14 +146,8 @@ def test_insert_default_column_is_optional_in_model():
     assert 'column_created_at: Optional[Timestamp] = Field(default=None, alias="created_at")' in code
 
 
-def test_single_column_insert_builds_a_tuple():
-    tbl = schema(table("public.notes", [col("id", "int", has_default=True), col("body", "Optional[str]")], pk=["id"]))
-    code = generated(InsertGen(ignore_columns=["id"]), tables=tbl, fks=[])
-    assert "(row.column_body,)" in code
-
-
 def test_insert_all_columns_ignored_skips_tool():
-    # An all-columns-ignored table must not emit an invalid empty values tuple.
+    # An all-columns-ignored table has no column an INSERT could name.
     tbl = schema(table("public.notes", [col("id", "int", has_default=True), col("body", "Optional[str]")], pk=["id"]))
     code = generated(InsertGen(ignore_columns=["id", "body"]), tables=tbl, fks=[])
     assert "async def insert_" not in code
@@ -167,7 +166,7 @@ def test_insert_returns_the_actual_key_as_a_row_of_its_columns():
     code = generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
     assert "class InsertedRow_public_acct(BaseModel):" in code
     assert '    column_code: str = Field(alias="code")\n' in code
-    assert "key=InsertedRow_public_acct," in code
+    assert "key=InsertedRow_public_acct)" in code
     assert "-> List[InsertedRow_public_acct]:" in code
 
 
@@ -181,7 +180,7 @@ def test_insert_returns_a_composite_key_as_one_row():
 def test_insert_no_pk_returns_int():
     tbl = schema(table("public.log", [col("msg", "Optional[str]")], pk=[]))
     code = generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
-    assert "key=None," in code
+    assert "key=None)" in code
     assert "InsertedRow" not in code
     assert "-> int:" in code
 
@@ -290,8 +289,7 @@ def test_join_embeds_structured_condition_not_raw_sql():
     code = generated(SelectJoinedGen([["public.users", "public.orgs"]]))
     # No raw f-string JOIN SQL; the identifier parts are embedded as data.
     assert "LEFT JOIN public.orgs ON" not in code
-    assert "['public', 'users', 'org_id']" in code
-    assert "['public', 'orgs', 'id']" in code
+    assert_joins(code, (["public", "orgs"], [(["public", "users", "org_id"], ["public", "orgs", "id"])]))
 
 
 def test_composite_foreign_key_join():
@@ -301,9 +299,8 @@ def test_composite_foreign_key_join():
     )
     fks = [("public.a", ["k1", "k2"], "public.b", ["k1", "k2"])]
     code = generated(SelectJoinedGen([["public.a", "public.b"]]), tables=tables, fks=fks)
-    # Both composite conditions are present as identifier-part pairs.
-    assert "['public', 'a', 'k1']" in code
-    assert "['public', 'b', 'k2']" in code
+    pairs = [(["public", "a", key], ["public", "b", key]) for key in ("k1", "k2")]
+    assert_joins(code, (["public", "b"], pairs))
 
 
 def test_a_join_says_its_key_and_the_start_warns_of_another_one(caplog):
@@ -325,7 +322,7 @@ def test_a_join_says_its_key_and_the_start_warns_of_another_one(caplog):
 def test_a_join_of_a_table_that_cannot_be_read_says_how_tables_are_named(group):
     unread = table("public.unread", [col("id", "int", readable=False)])
     tables = schema(table("public.a", [col("id", "int")]), unread)
-    with pytest.raises(ValueError, match="with their schema"):
+    with pytest.raises(ValueError, match=r"has no select tool\. A table is named with its schema"):
         SelectJoinedGen([group]).generate_tools(tables, [])
 
 
@@ -337,8 +334,7 @@ def test_join_reverse_fk_direction():
         table("public.orgs", [col("id", "int", has_default=True), col("owner_id", "Optional[int]")], pk=["id"]),
     )
     code = generated(SelectJoinedGen([["public.users", "public.orgs"]]), tables=tables, fks=fks)
-    assert "['public', 'orgs', 'owner_id']" in code
-    assert "['public', 'users', 'id']" in code
+    assert_joins(code, (["public", "orgs"], [(["public", "orgs", "owner_id"], ["public", "users", "id"])]))
 
 
 def test_join_three_tables():
@@ -351,7 +347,12 @@ def test_join_three_tables():
         ("public.b", ["a_id"], "public.a", ["id"]),
         ("public.c", ["b_id"], "public.b", ["id"]),
     ]
-    generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=fks)
+    code = generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=fks)
+    assert_joins(
+        code,
+        (["public", "b"], [(["public", "b", "a_id"], ["public", "a", "id"])]),
+        (["public", "c"], [(["public", "c", "b_id"], ["public", "b", "id"])]),
+    )
 
 
 def test_join_table_not_in_schema_raises():
@@ -377,5 +378,5 @@ def test_join_requires_two_tables():
 
 def test_join_requires_foreign_key():
     tables = schema(table("public.a", [col("id", "int")]), table("public.b", [col("id", "int")]))
-    with pytest.raises(ValueError, match="No foreign key relationship"):
+    with pytest.raises(ValueError, match=r"No foreign key relationship.*may not SELECT"):
         SelectJoinedGen([["public.a", "public.b"]]).generate_tools(tables, [])

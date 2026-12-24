@@ -3,15 +3,14 @@
 from typing import List, Optional, Tuple
 
 from tai42_mcp_dynamic_postgres.gen.builders.base_gen import TOOL_IMPORTS, Chunk, TableGen, column_values_source, names
-from tai42_mcp_dynamic_postgres.gen.schema.codegen import field_name, sql_columns_to_pydantic_model
+from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, TableInfo
 
 _FUNC_PREFIX = "insert"
 # The model of the key an insert gives back is named for the row inserted.
 _KEY_PREFIX = "inserted"
 
-_IMPORTS = f"""{TOOL_IMPORTS}from tai42_mcp_dynamic_postgres.gen.column_values import given_values
-from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
+_IMPORTS = f"""{TOOL_IMPORTS}from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
 """
 
@@ -24,7 +23,7 @@ async def {func_name}(params: List[{model_name}], raise_on_conflict: bool = True
     Inserts multiple rows into the `{table}` table.
 
     Parameters:
-        params: List of `{model_name}` objects in the order: {doc_params}
+        params: List of `{model_name}` objects, one per row, with the fields: {doc_params}
         raise_on_conflict: If True, raise an error on unique constraint conflict.
                            If False, conflicting rows will be ignored (ON CONFLICT DO NOTHING).
 
@@ -32,21 +31,7 @@ async def {func_name}(params: List[{model_name}], raise_on_conflict: bool = True
         {return_doc}
     """
 
-    rows = params or []
-    values = [({args},) for row in rows]
-    # The columns each caller actually supplied, so an omitted column
-    # takes its database DEFAULT while an explicit null is written as SQL NULL.
-    provided_fields = [given_values(row).keys() for row in rows]
-
-    return await insert_tmpl(
-        "{table}",
-        COLUMNS_{func_name},
-        values,
-        raise_on_conflict,
-        default_columns={default_columns},
-        key={key_model},
-        provided_fields=provided_fields,
-    )
+    return await insert_tmpl("{table}", COLUMNS_{func_name}, params, raise_on_conflict, key={key_model})
 '''
 
 
@@ -103,11 +88,9 @@ class InsertGen(TableGen):
             col for col in self.included(table_info.insertable) if self.ignore_columns or not _is_filled_id(col)
         ]
         # A table with no column left has nothing to insert via the tool; skip
-        # it rather than emitting an empty, invalid values tuple.
+        # it rather than emitting an INSERT that names no column, which is invalid.
         if not insert_columns:
             return None
-
-        default_columns = [col.name for col in insert_columns if col.has_default]
 
         # Columns with a default (incl. serial/identity) and nullable columns are
         # omittable, so the database default / NULL applies when not supplied.
@@ -128,10 +111,7 @@ class InsertGen(TableGen):
             model_name=model_name,
             table=table_info.qualified,
             doc_params=", ".join(names(insert_columns)),
-            # Trailing comma in the template keeps a single-column row a tuple.
-            args=", ".join(f"row.{field_name(col)}" for col in names(insert_columns)),
             columns=column_values_source((col.name, col) for col in insert_columns),
-            default_columns=repr(default_columns),
             key_model=key_model,
             return_type=return_type,
             return_doc=return_doc,

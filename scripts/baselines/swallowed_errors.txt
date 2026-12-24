@@ -1,2 +1,2 @@
-# The places that go on after an error without raising or returning a failure exit code today:
+# The places that go on after an error without raising or returning a failure exit code and wait for a fix; those right to go on are in GOES_ON_BY_DESIGN of tests/test_every_door.py:
 # `<module> <function>: except <type>: <the statement it goes on by>`, or `<module> <function>: suppress(<type>)`.

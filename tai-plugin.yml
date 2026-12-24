@@ -38,6 +38,7 @@ provides:
         PG_DB: '!ENV ${PG_DB}'
         PG_USER: '!ENV ${PG_USER}'
         PG_PASSWORD: '!ENV ${PG_PASSWORD}'
+        PGSSLMODE: '!ENV ${PGSSLMODE:prefer}'
         PG_STATEMENT_TIMEOUT: '!ENV ${PG_STATEMENT_TIMEOUT:30000}'
         PG_POOL_MIN_SIZE: '!ENV ${PG_POOL_MIN_SIZE:1}'
         PG_POOL_MAX_SIZE: '!ENV ${PG_POOL_MAX_SIZE:10}'

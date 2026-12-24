@@ -41,7 +41,10 @@ class PostgresSettings(BaseSettings):
     @classmethod
     def expand_tools_dir(cls, value: str) -> str:
         """Read a leading ``~`` as the home folder."""
-        return str(Path(value).expanduser())
+        try:
+            return str(Path(value).expanduser())
+        except RuntimeError:
+            raise ValueError("the home folder of its leading ~ is unknown") from None
 
     host: str = Field("localhost", description="PostgreSQL host")
     port: int = Field(5432, description="PostgreSQL port")

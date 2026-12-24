@@ -5,10 +5,7 @@ from tai42_mcp_dynamic_postgres.gen.schema.introspect import _require_safe_ident
 
 @pytest.mark.parametrize(
     "name",
-    # Soft keywords (match, case, type) are contextual, remain valid plain
-    # identifiers, and are common column names, so they must pass on every
-    # supported Python version.
-    ["id", "user_name", "Col123", "embedding", "match", "case", "type"],
+    ["id", "user_name", "Col123", "match", "type", "_", "_id", "__x", "from", "class", "import", "None"],
 )
 def test_valid_identifiers_pass(name):
     _require_safe_identifier("column", name)  # must not raise
@@ -16,19 +13,27 @@ def test_valid_identifiers_pass(name):
 
 @pytest.mark.parametrize(
     "name",
-    # Leading-underscore names (_, _private, _x) are rejected: emitted as bare
-    # class attributes they become Pydantic private attributes, not fields, so
-    # the column would silently vanish.
-    ["first name", "user-name", "1col", 'a"b', "a;b", "DROP TABLE x", "", "café", "_", "_private", "_x"],
+    [
+        *(
+            "",
+            "1col",
+            "café",
+            "user-name",
+            "first name",
+            " id",
+            "id ",
+            "id\n",
+            "a\tb",
+            "a.b",
+            "a\\b",
+            "a{b}",
+            "a(b)",
+            "a#b",
+        ),
+        *('a"b', "a'b", "a`b", '"""', "a;b", ";", 'x"); import os; ("', "DROP TABLE x"),
+    ],
 )
-def test_invalid_identifiers_raise(name):
-    with pytest.raises(ValueError, match="Unsupported column name"):
-        _require_safe_identifier("column", name)
-
-
-@pytest.mark.parametrize("name", ["class", "from", "import", "return", "global", "as", "def"])
-def test_python_keywords_rejected(name):
-    # Hard keywords cannot be used as identifiers, so they would produce
-    # uncompilable generated code and are rejected loudly.
-    with pytest.raises(ValueError, match="Unsupported column name"):
-        _require_safe_identifier("column", name)
+@pytest.mark.parametrize("kind", ["schema", "table", "column"])
+def test_invalid_identifiers_raise(kind, name):
+    with pytest.raises(ValueError, match=f"Unsupported {kind} name"):
+        _require_safe_identifier(kind, name)

@@ -50,31 +50,36 @@ async def test_loader_generates_and_imports_all_tools(load, tmp_path):
     assert await live_names() == {f"{verb}_public_users" for verb in ("select", "insert", "update", "delete")}
 
 
-async def test_generated_insert_tool_threads_provided_fields(load, monkeypatch):
-    # Exercise a real generated insert tool end to end: omitting a field vs.
-    # sending it as null must reach insert_tmpl as distinct provided-field sets,
-    # so an omitted column takes its DB default and an explicit null writes NULL.
-    age = table("public.users", [col("age", "int", has_default=True), col("name", "Optional[str]")], pk=["age"])
-    await load(tables=schema(age))
-    module = sys.modules["tai42_mcp_dynamic_postgres.tools.insert_tools"]
+async def test_a_start_without_a_tool_warns_of_the_database_and_the_role(load, caplog):
+    await load()
+    assert caplog.messages == []
+    await load(tables={})
+    (warning,) = caplog.messages
+    assert "'test_user'" in warning
+    assert "'test_db'" in warning
+    assert warning.endswith(" A foreign table, and the tables and views an extension brings, get no tool.")
 
-    captured: dict = {}
 
-    async def fake_insert_tmpl(table_name, columns, values, raise_on_conflict=True, **kwargs):
-        captured["values"] = values
-        captured["provided_fields"] = kwargs["provided_fields"]
-        return [1, 2]
+async def test_a_column_to_leave_out_that_no_table_has_is_named_in_one_warning(load, caplog):
+    tables, fks = users_and_orgs()
+    await load(
+        tables=tables,
+        fks=fks,
+        select_joined=[["public.users", "public.orgs"]],
+        ignore_select_columns=["org_id", "orgid"],
+        ignore_insert_columns=["orgid"],
+        ignore_select_joined_columns=["nmae"],
+    )
+    (warning,) = caplog.messages
+    assert warning == (
+        "No table that gets a tool has a column of this name that the connected role (PG_USER) may use, so nothing is "
+        "left out: --ignore-select-joined-column nmae, --ignore-select-column orgid, --ignore-insert-column orgid"
+    )
 
-    monkeypatch.setattr(module, "insert_tmpl", fake_insert_tmpl)
 
-    row_model = module.InsertRow_public_users
-    # First row omits age (falls back to the DB default); second sends age=None
-    # explicitly (must be written as NULL).
-    result = await module.insert_public_users([row_model(name="a"), row_model(age=None, name="b")])
-
-    assert result == [1, 2]
-    assert captured["values"] == [(None, "a"), (None, "b")]
-    assert captured["provided_fields"] == [{"name"}, {"age", "name"}]
+async def test_the_id_left_out_of_updates_by_default_is_not_missed(load, caplog):
+    await load(tables=schema(table("public.log", [col("n", "int")])), ignore_update_columns=["id"])
+    assert caplog.messages == []
 
 
 async def test_no_file_of_the_tools_folder_is_touched_but_the_generated_ones(load, tmp_path):
@@ -167,7 +172,7 @@ async def test_loader_select_joined_name_collision_raises(load):
         table("public.c", [col("id", "int", has_default=True)], pk=["id"]),
     )
 
-    with pytest.raises(ValueError, match="Select-joined name collision"):
+    with pytest.raises(ValueError, match=r"Select-joined name collision.*schema of a group's first table"):
         await load(readonly=True, tables=tables, select_joined=[["public.a", "public.b_c"], ["public.a_b", "public.c"]])
 
 

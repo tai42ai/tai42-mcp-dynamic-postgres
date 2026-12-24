@@ -1,56 +1,40 @@
 """Runtime helper backing the generated ``insert`` tools."""
 
-from typing import AbstractSet, Any, List, Optional, Sequence, Tuple, Type, Union
+from typing import Any, List, Optional, Sequence, Type, Union
 
 from psycopg import sql
 from pydantic import BaseModel
 
 from tai42_mcp_dynamic_postgres.database.connection import get_connection_pool
-from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues, given_values
 from tai42_mcp_dynamic_postgres.gen.templates.rows import rows_as
 
 
 async def insert_tmpl(
     table: str,
     columns: ColumnValues,
-    values: List[Tuple[Any, ...]],
+    rows: Sequence[BaseModel],
     raise_on_conflict: bool = True,
-    default_columns: Optional[Sequence[str]] = None,
     key: Optional[Type[BaseModel]] = None,
-    provided_fields: Optional[Sequence[AbstractSet[str]]] = None,
 ) -> Union[List[BaseModel], int]:
     """Insert rows, returning the primary key of each as a ``key``.
 
-    ``provided_fields`` is, per row, the columns the caller actually supplied
-    separating an omitted field from an explicit ``null``:
-    an omitted column with a database default (``default_columns``) is emitted as
-    ``DEFAULT``; a supplied column always binds its value, so an explicit ``None``
-    writes SQL ``NULL``. When ``provided_fields`` is ``None`` every column counts
-    as supplied. A row holds its values in the order of ``columns``.
+    A column that a row does not give is written as ``DEFAULT``, which is ``NULL``
+    where the column has no default; an explicit null is written as ``NULL``.
     ``key`` is the row model of the primary key, its fields' aliases the key's columns:
     the query ``RETURNING``s them and each row comes back as one ``key``. Without one
     the affected row count is returned.
     """
-    if not values:
+    if not rows:
         return [] if key else 0
     key_columns = [field.alias or name for name, field in key.model_fields.items()] if key else []
 
-    default_set = set(default_columns or [])
-
     params: List[Any] = []
     row_sqls: List[sql.Composable] = []
-    for i, row in enumerate(values):
-        provided = provided_fields[i] if provided_fields is not None else None
-        cells: List[sql.Composable] = []
-        for (col, column), val in zip(columns.items(), row, strict=True):
-            # DEFAULT only when the caller omitted the column and it has a
-            # database default; a supplied value (including None -> NULL) binds.
-            omitted = provided is not None and col not in provided
-            if omitted and col in default_set:
-                cells.append(sql.SQL("DEFAULT"))
-            else:
-                cells.append(sql.Placeholder())
-                params.append(column.bind(val))
+    for row in rows:
+        bound = {col: columns[col].bind(value) for col, value in given_values(row).items()}
+        params.extend(bound[col] for col in columns if col in bound)
+        cells = [sql.Placeholder() if col in bound else sql.SQL("DEFAULT") for col in columns]
         row_sqls.append(sql.SQL("({})").format(sql.SQL(", ").join(cells)))
 
     conflict_clause = sql.SQL("") if raise_on_conflict else sql.SQL("ON CONFLICT DO NOTHING")
@@ -70,5 +54,5 @@ async def insert_tmpl(
         await cur.execute(query, params)
         if key is None:
             return cur.rowcount
-        rows = await cur.fetchall()
-    return rows_as(key_columns, rows, key)
+        keys = await cur.fetchall()
+    return rows_as(key_columns, keys, key)

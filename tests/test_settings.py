@@ -18,13 +18,14 @@ def refused():
 def test_the_env_file_of_the_start_folder_is_read(set_settings, tmp_path):
     (tmp_path / ".env").write_text("PG_DB=from_file\nPG_USER=from_file\nPASSWORD=other\nOTHER_PROGRAM=x\n")
     set_settings(PG_DB=None)
+    before = dict(os.environ)
     settings = postgres_settings()
     assert settings.db == "from_file"
     # The environment wins over the file.
     assert settings.user == "test_user"
     assert settings.password.get_secret_value() == "test_password"
     # Nothing of the file reaches the process.
-    assert not {"PG_DB", "PASSWORD", "OTHER_PROGRAM"} & os.environ.keys()
+    assert dict(os.environ) == before
 
 
 def test_an_empty_variable_is_an_absent_one(set_settings, tmp_path):

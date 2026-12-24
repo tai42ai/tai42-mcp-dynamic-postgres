@@ -3,6 +3,8 @@ table/column/primary-key/kind structures and reconstructs (composite and
 same-named) foreign keys from cursor result rows. The database cursor is stubbed.
 """
 
+import re
+
 import pytest
 
 from schema_builders import column_row
@@ -127,12 +129,18 @@ async def test_introspect_separates_same_named_fks_on_different_tables(monkeypat
     assert cond_b == [[(["public", "b", "parent_id"], ["public", "parents", "id"])]]
 
 
-async def test_introspect_rejects_unsafe_identifier(monkeypatch):
+@pytest.mark.parametrize("bad", ["bad name", 'bad"name', "bad'name", "bad;name"])
+@pytest.mark.parametrize(
+    ("kind", "place", "owner"),
+    [("schema", 0, ""), ("table", 1, " of schema 'public'"), ("column", 2, " of table 'public.t'")],
+)
+async def test_introspect_rejects_unsafe_identifier(monkeypatch, kind, place, owner, bad):
     from tai42_mcp_dynamic_postgres.gen.schema.introspect import introspect_schema
 
-    column_rows = [column_row("public", "t", "bad name", "integer")]
-    _patch_introspect_cursor(monkeypatch, [column_rows, [], []])
-    with pytest.raises(ValueError, match="Unsupported column name"):
+    names = ["public", "t", "id"]
+    names[place] = bad
+    _patch_introspect_cursor(monkeypatch, [[column_row(*names, "integer")], [], []])
+    with pytest.raises(ValueError, match=re.escape(f"Unsupported {kind} name {bad!r}{owner}: ")):
         await introspect_schema()
 
 
@@ -141,7 +149,7 @@ async def test_a_type_without_a_mapping_is_an_error_that_names_the_column_and_a_
     from tai42_mcp_dynamic_postgres.gen.schema.introspect import introspect_schema
 
     _patch_introspect_cursor(monkeypatch, [[column_row("app", "docs", "body", sql_type)], [], []])
-    with pytest.raises(ValueError, match=r"Column 'body' of table 'app.docs'.*GRANT SELECT \(id, name\)"):
+    with pytest.raises(ValueError, match=r"Column 'body' of table 'app.docs'.*REVOKE ALL.*GRANT SELECT \(id, name\)"):
         await introspect_schema()
 
 

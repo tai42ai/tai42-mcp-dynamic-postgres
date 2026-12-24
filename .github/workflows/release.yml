@@ -27,8 +27,9 @@ jobs:
             exit 1
           fi
 
-  # Builds and publishes to PyPI with an API token held as a repository
-  # secret. The `pypi` environment scopes that secret to this job.
+  # Builds and publishes to PyPI with an API token. Stored in the `pypi`
+  # environment, the token is open to this job alone; stored as a repository secret,
+  # to every job.
   pypi:
     needs: tag
     runs-on: ubuntu-latest
