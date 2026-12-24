@@ -150,7 +150,7 @@ async def test_insert_default_column_applies_db_default(db):
         await cur.connection.commit()
 
     # n omitted -> its default (7) is applied, not NULL.
-    await insert_tmpl("public.defs", N, [given_row()], key=ItemKey)
+    await insert_tmpl("public.defs", N, [given_row("n")], key=ItemKey)
     rows = await select_tmpl("public.defs", ID | N, *row_arguments())
     assert [r["n"] for r in rows] == [7]
 
@@ -168,7 +168,7 @@ async def test_insert_explicit_null_overrides_default(db):
     # n explicitly sent as None -> NULL is written, even though the column has a
     # DB default. Omitting n applies the default (7).
     await insert_tmpl("public.defs_null", N, [given_row(n=None)], key=ItemKey)
-    await insert_tmpl("public.defs_null", N, [given_row()], key=ItemKey)
+    await insert_tmpl("public.defs_null", N, [given_row("n")], key=ItemKey)
     from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
 
     rows = await select_tmpl(

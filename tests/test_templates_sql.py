@@ -122,7 +122,7 @@ async def test_insert_writes_default_for_a_column_not_given_and_null_for_a_null_
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
     cap = capture(rows=[(5,), (6,)])
-    await insert_tmpl("public.t", ID | NAME, [given_row(name="a"), given_row(id=None, name="b")], key=ItemKey)
+    await insert_tmpl("public.t", ID | NAME, [given_row("id", name="a"), given_row(id=None, name="b")], key=ItemKey)
     assert "VALUES (DEFAULT, %s), (%s, %s)" in rendered(cap)
     assert cap["params"] == ["a", None, "b"]
 
