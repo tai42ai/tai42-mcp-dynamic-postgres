@@ -72,8 +72,9 @@ class WhereFilter(RootModel[Union[LogicalFilter, Dict[str, FilterOp]]]):
     @classmethod
     def reject_mixed_logical_and_field(cls, data: Any) -> Any:
         """Reject an object mixing logical keys with field filters at the same level."""
-        # A filter is either logical (AND/OR/NOT) or field filters, never both. Neither
-        # member of the union takes a mix, and their errors would not say what is wrong.
+        # A filter is either logical (AND/OR/NOT) or field filters, never both. The logical
+        # member of the union refuses a mix without saying what is wrong; the map of fields
+        # takes one where what stands under the logical key reads as operators.
         if isinstance(data, dict):
             data = cast("dict[str, Any]", data)
             keys = set(data.keys())
