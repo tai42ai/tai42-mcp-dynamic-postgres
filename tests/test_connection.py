@@ -92,13 +92,21 @@ async def test_pool_is_a_singleton_and_opened(fake_pool):
     assert p1.opened is True
 
 
-async def test_close_only_closes_a_created_pool(fake_pool):
+async def test_close_only_closes_a_created_pool(fake_pool, monkeypatch):
+    built = []
+
+    def build(*args, **kwargs):
+        built.append(_FakePool(*args, **kwargs))
+        return built[-1]
+
+    monkeypatch.setattr(fake_pool, "AsyncConnectionPool", build)
     # No pool built yet: closing is a no-op (does not build one just to close).
     await fake_pool.close_connection_pool()
-    assert fake_pool._pool is None
+    assert built == []
 
     pool = await fake_pool.get_connection_pool()
     await fake_pool.close_connection_pool()
+    assert built == [pool]
     assert pool.closed is True
     assert fake_pool._pool is None
 

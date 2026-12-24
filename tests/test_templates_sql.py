@@ -180,9 +180,10 @@ async def test_insert_returns_a_composite_key_as_one_row(capture):
 async def test_insert_empty_values_short_circuits(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.insert import insert_tmpl
 
-    capture()
+    cap = capture()
     assert await insert_tmpl("public.t", ID, [], key=ItemKey) == []
     assert await insert_tmpl("public.t", ID, [], key=None) == 0
+    assert cap["query"] is None
 
 
 async def test_insert_rogue_column_key_is_quoted(capture):
