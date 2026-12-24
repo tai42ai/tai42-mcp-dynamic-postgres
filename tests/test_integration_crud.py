@@ -347,7 +347,7 @@ async def test_introspect_schema_structured(db):
     assert ("public.child", ["a", "b"], "public.parent", ["a", "b"]) in fks
 
 
-async def test_enum_and_view_generation(db):
+async def test_an_enum_is_read_as_str_and_a_view_as_not_writable(db):
     from tai42_mcp_dynamic_postgres.database.connection import cursor
     from tai42_mcp_dynamic_postgres.gen.schema.introspect import introspect_schema
 
@@ -364,7 +364,6 @@ async def test_enum_and_view_generation(db):
 
     moods = tables["public.moods"]
     by_name = {c.name: c for c in moods.columns}
-    # Enum column maps to str; generation does not abort.
     assert by_name["feeling"].python_type == "Optional[Given[str]]"
 
     view = tables["public.mood_view"]
