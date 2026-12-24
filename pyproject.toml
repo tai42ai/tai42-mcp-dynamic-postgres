@@ -27,6 +27,7 @@ dependencies = [
     "psycopg-pool>=3.2",
     "pydantic-settings>=2.10.1",
     "pydantic>=2.14",
+    "python-dotenv>=0.21.0",
     "fastmcp>=3.0.1",
 ]
 
@@ -200,6 +201,8 @@ ignore_names = [
     "cls",
     # pydantic fills the fields of the tests' row models.
     "qty",
+    # pydantic-settings calls these and hands them their sources.
+    "settings_customise_sources", "_load_env_vars", "dotenv_settings",
     # pytest reads a module's marks, calls its hooks and runs a fixture that is autouse or named by `usefixtures`.
     "pytestmark", "pytest_addoption", "own_settings", "shop", "interruptible", "table_per_type",
     # A test double repeats the signature it stands in for.
