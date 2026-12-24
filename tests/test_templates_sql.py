@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from given_row import given_row
 from row_arguments import row_arguments
+from tai42_mcp_dynamic_postgres.database import connection
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
@@ -66,6 +67,9 @@ class FakeConn:
     def cursor(self, *args, **kwargs):
         return self._cursor
 
+    async def set_autocommit(self, value):
+        pass
+
 
 class FakePool:
     def __init__(self, conn):
@@ -74,27 +78,19 @@ class FakePool:
     def connection(self):
         return self._conn
 
+    async def getconn(self):
+        return self._conn
+
+    async def putconn(self, conn):
+        pass
+
 
 @pytest.fixture
 def capture(monkeypatch):
     def install(rows=None, rowcount=0):
         cap: dict = {"query": None, "params": None}
-        cur = FakeCursor(cap, rows or [], rowcount)
-        pool = FakePool(FakeConn(cur))
-
-        async def fake_pool():
-            return pool
-
-        def fake_cursor(*args, **kwargs):
-            return cur
-
-        import tai42_mcp_dynamic_postgres.gen.templates.insert as insert_mod
-        import tai42_mcp_dynamic_postgres.gen.templates.select_runner as select_runner_mod
-        import tai42_mcp_dynamic_postgres.gen.templates.write_runner as write_runner_mod
-
-        monkeypatch.setattr(insert_mod, "get_connection_pool", fake_pool)
-        monkeypatch.setattr(write_runner_mod, "get_connection_pool", fake_pool)
-        monkeypatch.setattr(select_runner_mod, "cursor", fake_cursor)
+        pool = FakePool(FakeConn(FakeCursor(cap, rows or [], rowcount)))
+        monkeypatch.setattr(connection, "_pool", pool)
         return cap
 
     return install

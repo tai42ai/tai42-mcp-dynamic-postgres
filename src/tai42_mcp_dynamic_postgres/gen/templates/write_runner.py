@@ -2,9 +2,9 @@
 
 from typing import Any, List, Optional
 
-from psycopg import sql
+from psycopg import AsyncCursor, sql
 
-from tai42_mcp_dynamic_postgres.database.connection import get_connection_pool
+from tai42_mcp_dynamic_postgres.database.connection import run_write
 from tai42_mcp_dynamic_postgres.gen.filters.builder import ColumnResolver, build_where_clause
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 
@@ -33,8 +33,8 @@ async def run_filtered_write(
             "Give a `where` that selects the rows; only the start of the server, with --allow-unfiltered, allows this."
         )
 
-    # pool.connection() commits on success and rolls back on exception.
-    pool = await get_connection_pool()
-    async with pool.connection() as conn, conn.cursor() as cur:
+    async def write(cur: AsyncCursor[Any]) -> int:
         await cur.execute(query, values + where_params)
         return cur.rowcount
+
+    return await run_write(write)

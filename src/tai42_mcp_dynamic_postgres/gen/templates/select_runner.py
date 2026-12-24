@@ -2,9 +2,9 @@
 
 from typing import Any, List, Optional, Sequence, Tuple, Type, Union
 
-from psycopg import sql
+from psycopg import AsyncCursor, sql
 
-from tai42_mcp_dynamic_postgres.database.connection import cursor
+from tai42_mcp_dynamic_postgres.database.connection import run_read
 from tai42_mcp_dynamic_postgres.gen.filters.builder import ColumnResolver, build_where_clause
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 from tai42_mcp_dynamic_postgres.gen.order.builder import build_order_by_clause
@@ -53,7 +53,8 @@ async def run_select(
         query += sql.SQL(" OFFSET %s")
         params.append(offset)
 
-    async with cursor() as cur:
+    async def read(cur: AsyncCursor[Any]) -> List[Any]:
         await cur.execute(query, params)
-        rows = await cur.fetchall()
-    return rows_as(fields, rows, model)
+        return await cur.fetchall()
+
+    return rows_as(fields, await run_read(read), model)

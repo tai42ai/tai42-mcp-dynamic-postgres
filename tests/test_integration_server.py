@@ -4,6 +4,7 @@ Marked `integration`: they need Docker and the `test-integration` extra, and fai
 without either. Run with: pytest -m integration
 """
 
+import asyncio
 import json
 import os
 import signal
@@ -18,6 +19,7 @@ from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 
 from served_tools import run_sql
+from tai42_mcp_dynamic_postgres.database.connection import cursor
 
 pytestmark = pytest.mark.integration
 
@@ -130,6 +132,63 @@ async def test_a_value_postgresql_refuses_is_reported_once_by_the_server(tmp_pat
         with pytest.raises(ToolError, match="out of range"):
             await client.call_tool("select_shop_parts", {"where": {"id": {"eq": 2**40}}})
     assert log.read_text().count("Traceback (most recent call last)") == 1
+
+
+# What the server's sessions run now, and what they lock.
+RUNNING = (
+    "SELECT query FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%shop%' AND pid <> pg_backend_pid()"
+)
+LOCKED = "SELECT mode FROM pg_locks WHERE relation = 'shop.parts'::regclass"
+
+
+async def rows_of(query):
+    async with cursor() as cur:
+        await cur.execute(query)
+        return await cur.fetchall()
+
+
+async def becomes(query, *, empty, seconds):
+    """Whether ``query`` has no rows, or has some where ``empty`` is false, before ``seconds`` are over."""
+    deadline = time.monotonic() + seconds
+    while bool(await rows_of(query)) is empty:
+        if time.monotonic() > deadline:
+            return False
+        await asyncio.sleep(0.02)
+    return True
+
+
+@pytest.mark.usefixtures("shop")
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("select_shop_slow", {}),
+        ("update_shop_parts", {"data": {"name": "slow"}, "where": {"id": {"eq": 1}}}),
+        ("insert_shop_parts", {"params": [{"name": "slow"}]}),
+    ],
+)
+async def test_a_cancelled_call_ends_its_statement_in_the_database(tmp_path, tool, arguments):
+    await run_sql(
+        "CREATE VIEW shop.slow AS SELECT 1 AS n, pg_sleep(20)::text AS slept",
+        "CREATE FUNCTION shop.hold() RETURNS trigger LANGUAGE plpgsql AS "
+        "$$ BEGIN IF NEW.name = 'slow' THEN PERFORM pg_sleep(20); END IF; RETURN NEW; END $$",
+        "CREATE TRIGGER hold BEFORE INSERT OR UPDATE ON shop.parts FOR EACH ROW EXECUTE FUNCTION shop.hold()",
+    )
+    log = tmp_path / "server.log"
+    async with server(log_file=log) as client:
+        request = client.session._request_id
+        call = asyncio.create_task(client.call_tool(tool, arguments))
+        assert await becomes(RUNNING, empty=False, seconds=10)
+        await client.cancel(request)
+        with pytest.raises(Exception, match="Request cancelled"):
+            await call
+        assert await becomes(RUNNING, empty=True, seconds=1)
+        assert await becomes(LOCKED, empty=True, seconds=1)
+        answer = await client.call_tool("select_shop_parts", {})
+        assert [row["name"] for row in answer.structured_content["result"]] == ["bolt"]
+    words = log.read_text()
+    assert "Traceback" not in words
+    assert "WARNING" not in words
+    assert "ERROR" not in words
 
 
 async def test_vector_columns_work_for_a_role_whose_search_path_misses_the_extension(db, set_settings):

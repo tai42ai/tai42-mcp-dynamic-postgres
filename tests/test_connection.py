@@ -4,7 +4,11 @@ opening, in the reading and in the reset. The psycopg pool and connections are
 stubbed throughout.
 """
 
+import asyncio
+import logging
+
 import pytest
+from anyio import CancelScope
 
 
 class _FakeCur:
@@ -19,6 +23,14 @@ class _FakeConn:
     def __init__(self):
         self.closed = False
         self.autocommit_calls = []
+        self.left_with = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, *exc):
+        self.left_with.append(exc_type)
+        return False
 
     async def set_autocommit(self, value):
         self.autocommit_calls.append(value)
@@ -47,6 +59,9 @@ class _FakePool:
 
     async def putconn(self, conn):
         self.returned = conn
+
+    def connection(self):
+        return self.conn
 
 
 @pytest.fixture
@@ -122,8 +137,6 @@ class _ResetBoomPool(_FakePool):
 async def test_putconn_runs_even_when_autocommit_reset_fails(fake_pool, caplog):
     # A failed autocommit reset must not skip putconn, or the pool slot leaks; the
     # pool's own reset discards the broken connection on return.
-    import logging
-
     fake_pool.AsyncConnectionPool = _ResetBoomPool
     with caplog.at_level(logging.ERROR):
         async with fake_pool.get_async_connection() as conn:
@@ -172,3 +185,78 @@ async def test_pool_open_failure_closes_partial_pool(fake_pool):
 async def test_cursor_yields_cursor(fake_pool):
     async with fake_pool.cursor() as cur:
         assert cur is not None
+
+
+DOORS = pytest.mark.parametrize("door", ["run_read", "run_write"])
+
+
+@DOORS
+async def test_a_door_hands_the_work_a_cursor_and_gives_its_result(fake_pool, door):
+    async def work(cur):
+        assert isinstance(cur, _FakeCur)
+        return 7
+
+    assert await getattr(fake_pool, door)(work) == 7
+
+
+async def test_a_read_runs_in_autocommit_and_a_write_in_the_transaction_of_its_connection(fake_pool):
+    async def work(_cur):
+        return None
+
+    conn = (await fake_pool.get_connection_pool()).conn
+    await fake_pool.run_write(work)
+    assert (conn.autocommit_calls, conn.left_with) == ([], [None])
+    await fake_pool.run_read(work)
+    assert (conn.autocommit_calls, conn.left_with) == ([True, False], [None])
+
+
+@DOORS
+async def test_a_failure_of_the_work_reaches_the_caller(fake_pool, caplog, door):
+    async def work(_cur):
+        raise ValueError("work failed")
+
+    with pytest.raises(ValueError, match="work failed"):
+        await getattr(fake_pool, door)(work)
+    assert caplog.records == []
+
+
+async def cancelled_at_its_wait(door, work):
+    """Run ``work`` through ``door`` and cancel its scope, as the server does; return whether the cancel came out."""
+    waits = asyncio.Event()
+    with CancelScope() as scope:
+        running = asyncio.ensure_future(waits.wait())
+        running.add_done_callback(lambda _: scope.cancel())
+        await door(lambda _cur: work(waits))
+    return scope.cancelled_caught
+
+
+@DOORS
+async def test_the_work_of_a_cancelled_call_ends_in_its_own_time_before_the_call_does(fake_pool, caplog, door):
+    ended = []
+
+    async def work(waits):
+        waits.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            # As psycopg's cancel of a statement does, this waits more than once.
+            for step in range(3):
+                await asyncio.sleep(0.001)
+                ended.append(step)
+
+    assert await cancelled_at_its_wait(getattr(fake_pool, door), work)
+    assert ended == [0, 1, 2]
+    assert caplog.records == []
+
+
+async def test_what_the_work_of_a_cancelled_call_fails_with_is_logged(fake_pool, caplog):
+    async def work(waits):
+        waits.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            raise ValueError("failed after the cancel")
+
+    assert await cancelled_at_its_wait(fake_pool.run_write, work)
+    assert "The database work of a cancelled call failed" in caplog.text
+    assert "failed after the cancel" in caplog.text

@@ -1,11 +1,11 @@
 """Runtime helper backing the generated ``insert`` tools."""
 
-from typing import Any, List, Optional, Sequence, Type, Union
+from typing import Any, List, Optional, Sequence, Tuple, Type, Union
 
-from psycopg import sql
+from psycopg import AsyncCursor, sql
 from pydantic import BaseModel
 
-from tai42_mcp_dynamic_postgres.database.connection import get_connection_pool
+from tai42_mcp_dynamic_postgres.database.connection import run_write
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues, given_values
 from tai42_mcp_dynamic_postgres.gen.templates.rows import rows_as
 
@@ -48,11 +48,9 @@ async def insert_tmpl(
     if key_columns:
         query = query + sql.SQL(" RETURNING ") + sql.SQL(", ").join(sql.Identifier(col) for col in key_columns)
 
-    # pool.connection() commits on success and rolls back on exception.
-    pool = await get_connection_pool()
-    async with pool.connection() as conn, conn.cursor() as cur:
+    async def write(cur: AsyncCursor[Any]) -> Tuple[int, List[Any]]:
         await cur.execute(query, params)
-        if key is None:
-            return cur.rowcount
-        keys = await cur.fetchall()
-    return rows_as(key_columns, keys, key)
+        return cur.rowcount, await cur.fetchall() if key else []
+
+    count, keys = await run_write(write)
+    return rows_as(key_columns, keys, key) if key else count

@@ -2,10 +2,11 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Any, Optional
 
+from anyio import CancelScope
 from psycopg import AsyncConnection, AsyncCursor
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
@@ -123,3 +124,47 @@ async def cursor() -> AsyncGenerator[AsyncCursor[Any], None]:
     """Async context manager yielding a cursor over a pooled connection."""
     async with get_async_connection() as conn, conn.cursor() as cur:
         yield cur
+
+
+async def _in_own_task[T](work: Coroutine[Any, Any, T]) -> T:
+    """Await ``work`` in a task of its own; a cancelled call cancels it once and waits for it.
+
+    At one cancel psycopg cancels the statement in the database, rolls back and returns the connection. The server's
+    cancel scope cancels every await of the call's own task until the call is left, and with them each of those steps.
+    The call is answered as cancelled before this runs, so what the work then fails with goes to the log alone: a
+    second answer ends the server.
+    """
+    task = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        task.cancel()
+        with CancelScope(shield=True):
+            await asyncio.wait([task])
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.exception("The database work of a cancelled call failed", exc_info=error)
+        raise
+
+
+async def run_read[T](work: Callable[[AsyncCursor[Any]], Awaitable[T]]) -> T:
+    """Run the reading ``work`` of a tool call on a cursor in autocommit mode; a cancelled call ends its statement."""
+
+    async def read() -> T:
+        async with cursor() as cur:
+            return await work(cur)
+
+    return await _in_own_task(read())
+
+
+async def run_write[T](work: Callable[[AsyncCursor[Any]], Awaitable[T]]) -> T:
+    """Run the writing ``work`` of a tool call on a cursor; a cancelled call ends its statement.
+
+    It commits on success and rolls back on an exception.
+    """
+
+    async def write() -> T:
+        pool = await get_connection_pool()
+        async with pool.connection() as conn, conn.cursor() as cur:
+            return await work(cur)
+
+    return await _in_own_task(write())
