@@ -49,7 +49,7 @@ def column_row(schema, table, column, sql_type, *, kind="r", notnull=False, has_
     """One row of the column query, with every right unless ``rights`` takes it."""
     held = {"may_delete": True, "readable": True, "insertable": True, "updatable": True} | rights
     may_delete, *of_column = held.values()
-    return schema, table, kind, may_delete, column, sql_type, is_enum, notnull, has_default, *of_column
+    return schema, table, kind, may_delete, column, sql_type, is_enum, notnull, notnull, has_default, *of_column
 
 
 def schema(*tables: TableInfo) -> Dict[str, TableInfo]:

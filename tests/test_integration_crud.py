@@ -491,3 +491,29 @@ async def test_two_tables_that_refer_to_each_other_are_joined_on_the_first_key_b
         async with served(select_joined=[group]) as call:
             tool = call.tools[f"select_joined_app_{'_'.join(name.removeprefix('app.') for name in group)}"]
             assert f"Joined on: {joined_on}." in tool.description
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.parametrize("pg_dsn", ["pgvector/pgvector:pg18"], indirect=True)
+async def test_a_column_whose_not_null_is_not_validated_is_read_with_its_nulls_and_written_without():
+    await run_sql(
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.t (key int PRIMARY KEY, n int, m int NOT NULL)",
+        "INSERT INTO app.t VALUES (1, NULL, 1), (2, 5, 2)",
+        "ALTER TABLE app.t ADD CONSTRAINT filled NOT NULL n NOT VALID",
+    )
+    async with served() as call:
+        rows = [{"key": 1, "n": None, "m": 1}, {"key": 2, "n": 5, "m": 2}]
+        assert await call("select_app_t", order_by=[{"field": "key"}]) == rows
+        assert await call("select_app_t", where={"n": {"is_null": True}}) == rows[:1]
+        columns = call.tools["select_app_t"].outputSchema["properties"]["result"]["items"]["properties"]
+        assert [name for name, column in columns.items() if "null" in str(column)] == ["n"]
+        assert call.tools["insert_app_t"].inputSchema["properties"]["params"]["items"]["required"] == ["key", "n", "m"]
+        with pytest.raises(ToolError, match=r"data\.n\n +Input should be a valid integer"):
+            await call("update_app_t", data={"n": None}, where={"key": {"eq": 2}})
+        assert await call("update_app_t", data={"n": 3}, where={"n": {"is_null": True}}) == 1
+
+    await run_sql("ALTER TABLE app.t VALIDATE CONSTRAINT filled")
+    async with served() as call:
+        columns = call.tools["select_app_t"].outputSchema["properties"]["result"]["items"]["properties"]
+        assert "null" not in str(columns["n"])

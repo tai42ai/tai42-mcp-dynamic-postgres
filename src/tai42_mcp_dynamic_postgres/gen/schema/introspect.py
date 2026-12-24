@@ -13,13 +13,14 @@ class ColumnInfo(NamedTuple):
     """One introspected column."""
 
     name: str
-    # Python annotation string, e.g. ``Optional[int]`` or ``Timestamp``.
+    # Python annotation string, e.g. ``Optional[int]`` or ``Timestamp``; ``Optional`` where a stored value may be null.
     python_type: str
     # The form in which its values are bound; None where they are bound as text.
     form: Optional[ValueForm]
     # Column has a database default (incl. serial/identity), so it is omittable
     # on insert and the default applies when omitted.
     has_default: bool
+    # Whether a null may be written.
     nullable: bool
     # What the connected role may do with the column. A column only the database
     # may write (generated, or an ALWAYS identity) is neither insertable nor updatable.
@@ -110,6 +111,8 @@ def _require_safe_identifier(kind: str, name: str, owner: str = "") -> None:
 # be omitted on insert. is_enum speaks of the elements where the type is an array.
 # A type is named without its modifier, which may stand anywhere in the name: numeric(10,2),
 # timestamp(3) with time zone, interval hour to minute.
+# never_null speaks of the values stored: a NOT NULL constraint that is not validated
+# refuses a null written and leaves those that stand.
 _COLUMN_QUERY = """
     SELECT n.nspname AS schema,
            c.relname AS table,
@@ -119,6 +122,11 @@ _COLUMN_QUERY = """
            pg_catalog.format_type(a.atttypid, NULL) AS type,
            COALESCE(element.typtype, t.typtype) = 'e' AS is_enum,
            a.attnotnull AS notnull,
+           a.attnotnull AND NOT EXISTS (
+               SELECT FROM pg_constraint con
+               WHERE con.conrelid = c.oid AND con.contype = 'n' AND con.conkey = ARRAY[a.attnum]
+                 AND NOT con.convalidated
+           ) AS never_null,
            (a.atthasdef OR a.attidentity <> '') AS has_default,
            has_column_privilege(c.oid, a.attnum, 'SELECT') AS readable,
            own.writable AND has_column_privilege(c.oid, a.attnum, 'INSERT') AS insertable,
@@ -188,13 +196,13 @@ _FK_QUERY = """
 def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
     """Build the tables, without their primary keys, from the rows of the column query."""
     tables: Dict[str, TableInfo] = {}
-    for schema, table, kind, may_delete, column, col_type, is_enum, notnull, has_default, *rights in rows:
+    for schema, table, kind, may_delete, column, col_type, is_enum, notnull, never_null, has_default, *rights in rows:
         _require_safe_identifier("schema", schema)
         _require_safe_identifier("table", table, f" of schema {schema!r}")
         key = f"{schema}.{table}"
         _require_safe_identifier("column", column, f" of table {key!r}")
         try:
-            python_type = sql_type_to_python_type(col_type, nullable=not notnull, is_enum=is_enum)
+            python_type = sql_type_to_python_type(col_type, nullable=not never_null, is_enum=is_enum)
         except ValueError as error:
             raise ValueError(f"Column {column!r} of table {key!r}: {error} To leave it out: {_LEAVE_OUT}") from error
         if key not in tables:
