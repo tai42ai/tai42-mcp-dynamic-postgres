@@ -1,4 +1,4 @@
-"""What a select answers when the database, or the role, sets how PostgreSQL writes its values."""
+"""What a select answers when the database sets how PostgreSQL writes its values."""
 
 import pytest
 
