@@ -1,7 +1,8 @@
-"""Unit tests for the connection-pool singleton: lazy build, single-open, close
-semantics, the close's wait for the database work of the calls in flight, the
-read-path autocommit reset, and what an error does in the pool's opening, in the
-reading and in the reset. The psycopg pool and connections are stubbed throughout.
+"""Unit tests for the connection module: the pool, built once and closed when the
+database work in flight has ended; a read's autocommit and its reset; the doors
+run_read and run_write, a cancelled call among it; and what an error does in the
+pool's opening, in the work and in the reset. psycopg's pool and connections are
+stubbed throughout.
 """
 
 import asyncio
