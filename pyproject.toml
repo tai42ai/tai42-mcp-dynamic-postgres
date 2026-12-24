@@ -205,7 +205,7 @@ ignore_names = [
     # pydantic-settings calls these and hands them their sources.
     "settings_customise_sources", "_load_env_vars", "dotenv_settings",
     # pytest reads a module's marks and runs a fixture that is autouse or named by `usefixtures`.
-    "pytestmark", "own_settings", "shop", "interruptible", "table_per_type",
+    "pytestmark", "own_settings", "acme", "interruptible", "table_per_type",
     # A test double repeats the signature it stands in for.
     "exc", "table_name",
 ]

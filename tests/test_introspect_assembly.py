@@ -144,7 +144,7 @@ async def test_introspect_rejects_unsafe_identifier(monkeypatch, kind, place, ow
         await introspect_schema()
 
 
-@pytest.mark.parametrize("sql_type", ["tsvector", "tsvector[]", '"OrderStatus"'])
+@pytest.mark.parametrize("sql_type", ["tsvector", "tsvector[]", '"EventStatus"'])
 async def test_a_type_without_a_mapping_is_an_error_that_names_the_column_and_a_way_out(monkeypatch, sql_type):
     from tai42_mcp_dynamic_postgres.gen.schema.introspect import introspect_schema
 

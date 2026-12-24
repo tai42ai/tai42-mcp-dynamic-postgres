@@ -322,13 +322,14 @@ def test_composite_foreign_key_join():
 
 def test_a_join_says_its_key_and_the_start_warns_of_another_one(caplog):
     tables = schema(
-        table("public.o", [col("bill", "int"), col("ship", "int")]), table("public.a", [col("id", "int")], pk=["id"])
+        table("public.o", [col("left_id", "int"), col("right_id", "int")]),
+        table("public.a", [col("id", "int")], pk=["id"]),
     )
-    fks = [("public.o", ["bill"], "public.a", ["id"]), ("public.o", ["ship"], "public.a", ["id"])]
+    fks = [("public.o", ["left_id"], "public.a", ["id"]), ("public.o", ["right_id"], "public.a", ["id"])]
     gen = SelectJoinedGen([["public.o", "public.a"]])
-    assert "Joined on: public.o.bill = public.a.id." in generated(gen, tables=tables, fks=fks)
+    assert "Joined on: public.o.left_id = public.a.id." in generated(gen, tables=tables, fks=fks)
     (record,) = caplog.records
-    assert "public.o.ship = public.a.id" in record.getMessage()
+    assert "public.o.right_id = public.a.id" in record.getMessage()
 
     caplog.clear()
     generated(gen, tables=tables, fks=fks[:1])

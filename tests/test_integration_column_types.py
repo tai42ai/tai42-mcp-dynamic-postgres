@@ -94,7 +94,7 @@ VALUES = [
     ("bytea", "abc", "\\x616263"),
     ("inet", "10.0.0.1"),
     ("inet", "::1/64"),
-    ('app."OrderStatus"', "In transit"),
+    ('app."EventStatus"', "In progress"),
     ("app.mood", "ok"),
     ("vector(2)", [1.0, 2.5]),
     ("vector", [1.0, 2.5]),
@@ -116,8 +116,8 @@ VALUES = [
     ("time[]", ["03:04:05", "24:00:00"]),
     ("bytea[]", ["\\x89ff", None]),
     ("inet[]", ["10.0.0.1", None]),
-    ('app."OrderStatus"[]', ["In transit", None]),
-    ('app."OrderStatus"[]', [["In transit"], ["new"]]),
+    ('app."EventStatus"[]', ["In progress", None]),
+    ('app."EventStatus"[]', [["In progress"], ["new"]]),
     ("jsonb[]", ["1", 1, True, {"a": 1}, [1, 2], None, "x"]),
     ("json[]", ["x", None]),
     *FORMS,
@@ -130,7 +130,7 @@ async def schema(db):
     await run_sql(
         "DROP SCHEMA IF EXISTS app CASCADE",
         "CREATE SCHEMA app",
-        "CREATE TYPE app.\"OrderStatus\" AS ENUM ('new', 'In transit')",
+        "CREATE TYPE app.\"EventStatus\" AS ENUM ('new', 'In progress')",
         "CREATE TYPE app.mood AS ENUM ('ok')",
         "CREATE DOMAIN app.short AS text",
     )
@@ -266,7 +266,7 @@ async def test_every_type_can_be_ordered_by():
     [
         ("bytea", "\\x89ff"),
         ("inet", "10.0.0.1"),
-        ('app."OrderStatus"', "In transit"),
+        ('app."EventStatus"', "In progress"),
         ("numeric", "NaN"),
         ("date", "infinity"),
         ("double precision", "NaN"),

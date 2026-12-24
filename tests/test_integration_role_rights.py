@@ -38,8 +38,8 @@ async def test_only_what_the_role_may_use_has_a_tool(as_agent):
         "CREATE TABLE app.none (n int)",
         # No name and no type of what the role may not use stops the start.
         'CREATE TABLE app."not safe" (words tsvector)',
-        "CREATE TABLE hidden.pay (words tsvector)",
-        "GRANT SELECT ON hidden.pay TO agent",
+        "CREATE TABLE hidden.words (words tsvector)",
+        "GRANT SELECT ON hidden.words TO agent",
         "GRANT SELECT ON app.ev TO agent",
         "GRANT SELECT, INSERT, DELETE ON app.log TO agent",
     )

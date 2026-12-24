@@ -37,32 +37,32 @@ async def served_tools(*arguments):
 
 
 @pytest.fixture
-async def shop(db):
+async def acme(db):
     """Two tables in a schema of their own, joined by a foreign key, and one row in each."""
     await run_sql(
-        "DROP SCHEMA IF EXISTS shop CASCADE",
-        "CREATE SCHEMA shop",
-        "CREATE TABLE shop.shelves (id serial PRIMARY KEY, label text)",
-        "CREATE TABLE shop.parts (id serial PRIMARY KEY, name text, shelf_id integer REFERENCES shop.shelves (id))",
-        "INSERT INTO shop.shelves (label) VALUES ('left')",
-        "INSERT INTO shop.parts (name, shelf_id) VALUES ('bolt', 1)",
+        "DROP SCHEMA IF EXISTS acme CASCADE",
+        "CREATE SCHEMA acme",
+        "CREATE TABLE acme.shelves (id serial PRIMARY KEY, label text)",
+        "CREATE TABLE acme.parts (id serial PRIMARY KEY, name text, shelf_id integer REFERENCES acme.shelves (id))",
+        "INSERT INTO acme.shelves (label) VALUES ('left')",
+        "INSERT INTO acme.parts (name, shelf_id) VALUES ('bolt', 1)",
     )
     yield
-    await run_sql("DROP SCHEMA shop CASCADE")
+    await run_sql("DROP SCHEMA acme CASCADE")
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 async def test_each_verb_has_a_tool_and_readonly_leaves_the_reads():
-    parts = {f"{verb}_shop_parts" for verb in ("select", "insert", "update", "delete")}
+    parts = {f"{verb}_acme_parts" for verb in ("select", "insert", "update", "delete")}
     assert parts <= (await served_tools()).keys()
     readonly = await served_tools("--readonly")
-    assert parts & readonly.keys() == {"select_shop_parts"}
+    assert parts & readonly.keys() == {"select_acme_parts"}
     assert [name for name in readonly if not name.startswith("select_")] == []
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 async def test_an_unfiltered_write_needs_the_flag():
-    writes = {"update_shop_parts": {"data": {"name": "nut"}}, "delete_shop_parts": {}}
+    writes = {"update_acme_parts": {"data": {"name": "nut"}}, "delete_acme_parts": {}}
     async with server() as client:
         for tool, arguments in writes.items():
             with pytest.raises(ToolError, match="without a WHERE filter"):
@@ -72,78 +72,78 @@ async def test_an_unfiltered_write_needs_the_flag():
             assert (await client.call_tool(tool, arguments)).data == 1
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 async def test_the_columns_and_joins_named_on_the_command_line_shape_the_tools():
-    group = "shop.parts,shop.shelves"
+    group = "acme.parts,acme.shelves"
     ignored = ["--ignore-select-column", "name", "--ignore-select-joined-column", "label"]
     writes = ["--ignore-insert-column", "name", "--ignore-update-column", "shelf_id"]
     async with server("--select-joined", group, *ignored, *writes) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
         joined = next(name for name in tools if name.startswith("select_joined_"))
-        rows = (await client.call_tool("select_shop_parts", {})).structured_content["result"]
+        rows = (await client.call_tool("select_acme_parts", {})).structured_content["result"]
         joined_rows = (await client.call_tool(joined, {})).structured_content["result"]
     assert [row.keys() for row in rows] == [{"id", "shelf_id"}]
-    assert "shop_parts_name" in joined_rows[0]
-    assert "shop_shelves_label" not in joined_rows[0]
-    inserted = json.dumps(tools["insert_shop_parts"].inputSchema)
-    updated = json.dumps(tools["update_shop_parts"].inputSchema)
+    assert "acme_parts_name" in joined_rows[0]
+    assert "acme_shelves_label" not in joined_rows[0]
+    inserted = json.dumps(tools["insert_acme_parts"].inputSchema)
+    updated = json.dumps(tools["update_acme_parts"].inputSchema)
     assert '"name"' not in inserted
     assert '"shelf_id"' in inserted
     assert '"name"' in updated
     assert '"shelf_id"' not in updated
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 async def test_the_rows_an_insert_takes_and_gives_and_a_select_gives_are_described_without_a_reference():
     # A client follows a reference for every value of every row it checks. A filter nests in itself, so the input of a
     # tool that takes one, a select, an update or a delete, is served with its references.
-    await run_sql("CREATE TABLE shop.tagged (id serial PRIMARY KEY, at timestamptz, tags text[], days date[])")
+    await run_sql("CREATE TABLE acme.tagged (id serial PRIMARY KEY, at timestamptz, tags text[], days date[])")
     tools = await served_tools()
     for schema, column in (
-        (tools["insert_shop_tagged"].inputSchema, "tags"),
-        (tools["insert_shop_tagged"].outputSchema, "id"),
-        (tools["select_shop_tagged"].outputSchema, "tags"),
+        (tools["insert_acme_tagged"].inputSchema, "tags"),
+        (tools["insert_acme_tagged"].outputSchema, "id"),
+        (tools["select_acme_tagged"].outputSchema, "tags"),
     ):
         assert column in json.dumps(schema)
         assert "$ref" not in json.dumps(schema)
         assert "$defs" not in schema
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 async def test_no_overwrite_serves_the_tools_that_are_there():
-    assert "select_shop_extra" not in await served_tools()
-    await run_sql("CREATE TABLE shop.extra (id serial PRIMARY KEY)")
-    assert "select_shop_extra" not in await served_tools("--no-overwrite")
-    assert "select_shop_extra" in await served_tools()
+    assert "select_acme_extra" not in await served_tools()
+    await run_sql("CREATE TABLE acme.extra (id serial PRIMARY KEY)")
+    assert "select_acme_extra" not in await served_tools("--no-overwrite")
+    assert "select_acme_extra" in await served_tools()
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 async def test_a_start_that_a_column_stops_is_reported_once():
-    await run_sql("ALTER TABLE shop.parts ADD words tsvector")
+    await run_sql("ALTER TABLE acme.parts ADD words tsvector")
     ended = subprocess.run(COMMAND, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
     assert ended.returncode == 1
-    assert ended.stderr.count("Column 'words' of table 'shop.parts'") == 1
+    assert ended.stderr.count("Column 'words' of table 'acme.parts'") == 1
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 async def test_a_value_postgresql_refuses_is_reported_once_by_the_server(tmp_path):
     log = tmp_path / "server.log"
     async with server(log_file=log) as client:
         with pytest.raises(ToolError, match="out of range"):
-            await client.call_tool("select_shop_parts", {"where": {"id": {"eq": 2**40}}})
+            await client.call_tool("select_acme_parts", {"where": {"id": {"eq": 2**40}}})
     assert log.read_text().count("Traceback (most recent call last)") == 1
 
 
 # What the server's sessions run now, and what they lock.
 RUNNING = (
-    "SELECT query FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%shop%' AND pid <> pg_backend_pid()"
+    "SELECT query FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%acme%' AND pid <> pg_backend_pid()"
 )
-LOCKED = "SELECT mode FROM pg_locks WHERE relation = 'shop.parts'::regclass"
+LOCKED = "SELECT mode FROM pg_locks WHERE relation = 'acme.parts'::regclass"
 
-# Has every insert and update of `shop.parts` wait.
+# Has every insert and update of `acme.parts` wait.
 HOLD_WRITES = (
-    "CREATE FUNCTION shop.hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(20); RETURN NEW; END $$",
-    "CREATE TRIGGER hold BEFORE INSERT OR UPDATE ON shop.parts FOR EACH ROW EXECUTE FUNCTION shop.hold()",
+    "CREATE FUNCTION acme.hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(20); RETURN NEW; END $$",
+    "CREATE TRIGGER hold BEFORE INSERT OR UPDATE ON acme.parts FOR EACH ROW EXECUTE FUNCTION acme.hold()",
 )
 
 
@@ -163,17 +163,17 @@ async def becomes(query, *, empty, seconds):
     return True
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
-        ("select_shop_slow", {}),
-        ("update_shop_parts", {"data": {"name": "slow"}, "where": {"id": {"eq": 1}}}),
-        ("insert_shop_parts", {"params": [{"name": "slow"}]}),
+        ("select_acme_slow", {}),
+        ("update_acme_parts", {"data": {"name": "slow"}, "where": {"id": {"eq": 1}}}),
+        ("insert_acme_parts", {"params": [{"name": "slow"}]}),
     ],
 )
 async def test_a_cancelled_call_ends_its_statement_in_the_database(tmp_path, tool, arguments):
-    await run_sql("CREATE VIEW shop.slow AS SELECT 1 AS n, pg_sleep(20)::text AS slept", *HOLD_WRITES)
+    await run_sql("CREATE VIEW acme.slow AS SELECT 1 AS n, pg_sleep(20)::text AS slept", *HOLD_WRITES)
     log = tmp_path / "server.log"
     async with server(log_file=log) as client:
         request = client.session._request_id
@@ -184,7 +184,7 @@ async def test_a_cancelled_call_ends_its_statement_in_the_database(tmp_path, too
             await call
         assert await becomes(RUNNING, empty=True, seconds=1)
         assert await becomes(LOCKED, empty=True, seconds=1)
-        answer = await client.call_tool("select_shop_parts", {})
+        answer = await client.call_tool("select_acme_parts", {})
         assert [row["name"] for row in answer.structured_content["result"]] == ["bolt"]
     words = log.read_text()
     assert "Traceback" not in words
@@ -324,7 +324,7 @@ class Relay:
         self.passing.clear()
 
 
-UPDATE = {"name": "update_shop_parts", "arguments": {"data": {"name": "held"}, "where": {"id": {"eq": 1}}}}
+UPDATE = {"name": "update_acme_parts", "arguments": {"data": {"name": "held"}, "where": {"id": {"eq": 1}}}}
 
 
 async def call_update(process, transport, port):
@@ -351,7 +351,7 @@ async def end_server_and_call(process, call):
     await asyncio.gather(call, return_exceptions=True)
 
 
-@pytest.mark.usefixtures("shop")
+@pytest.mark.usefixtures("acme")
 @pytest.mark.parametrize("transport", ["stdio", "http"])
 async def test_a_server_ended_by_a_signal_during_a_statement_ends_the_statement(transport):
     await run_sql(*HOLD_WRITES)
@@ -365,12 +365,12 @@ async def test_a_server_ended_by_a_signal_during_a_statement_ends_the_statement(
         assert await asyncio.to_thread(process.wait, 30) == 0
         assert await becomes(RUNNING, empty=True, seconds=1)
         assert await becomes(LOCKED, empty=True, seconds=1)
-        assert await rows_of("SELECT name FROM shop.parts WHERE id = 1") == [("bolt",)]
+        assert await rows_of("SELECT name FROM acme.parts WHERE id = 1") == [("bolt",)]
     finally:
         await end_server_and_call(process, call)
 
 
-@pytest.mark.usefixtures("shop", "interruptible")
+@pytest.mark.usefixtures("acme", "interruptible")
 @pytest.mark.parametrize("transport", ["stdio", "http"])
 async def test_a_second_signal_ends_a_server_whose_database_does_not_answer(transport):
     await run_sql(*HOLD_WRITES)
@@ -390,4 +390,4 @@ async def test_a_second_signal_ends_a_server_whose_database_does_not_answer(tran
         finally:
             await end_server_and_call(process, call)
             # The cancel never reached the database, whose statement would hold the table to its end.
-            await run_sql("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE relation = 'shop.parts'::regclass")
+            await run_sql("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE relation = 'acme.parts'::regclass")

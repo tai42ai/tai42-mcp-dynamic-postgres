@@ -122,19 +122,19 @@ async def test_a_json_column_of_a_joined_table_is_filtered_by_value(db):
 
 async def test_a_joined_column_whose_name_is_longer_than_postgresql_takes_keeps_its_value(db):
     # The two fields of the joined table are the same in the 63 bytes PostgreSQL keeps of a name.
-    table, column = "quarterly_membership_statement_records", "delivery_channel_of_the_"
+    table, column = "numbered_and_dated_measurement_records", "recorded_reading_of_the_"
     await run_sql(
-        f"DROP TABLE IF EXISTS public.payer, public.{table}",
+        f"DROP TABLE IF EXISTS public.entry, public.{table}",
         f"CREATE TABLE public.{table} (id int PRIMARY KEY, {column}first text NOT NULL, {column}second text NOT NULL)",
-        f"CREATE TABLE public.payer (id int PRIMARY KEY, statement int REFERENCES public.{table})",
+        f"CREATE TABLE public.entry (id int PRIMARY KEY, record int REFERENCES public.{table})",
     )
     first, second = (f"public_{table}_{column}{which}" for which in ("first", "second"))
-    async with served(select_joined=[["public.payer", f"public.{table}"], [f"public.{table}", "public.payer"]]) as call:
-        await call(f"insert_public_{table}", params=[{"id": 1, f"{column}first": "mail", f"{column}second": "phone"}])
-        await call("insert_public_payer", params=[{"id": 7, "statement": 1}])
-        for tool in (f"select_joined_public_payer_{table}", f"select_joined_public_{table}_payer"):
-            (row,) = await call(tool, where={second: {"eq": "phone"}}, order_by=[{"field": first}])
-            assert (row[first], row[second], row["public_payer_id"]) == ("mail", "phone", 7)
+    async with served(select_joined=[["public.entry", f"public.{table}"], [f"public.{table}", "public.entry"]]) as call:
+        await call(f"insert_public_{table}", params=[{"id": 1, f"{column}first": "low", f"{column}second": "high"}])
+        await call("insert_public_entry", params=[{"id": 7, "record": 1}])
+        for tool in (f"select_joined_public_entry_{table}", f"select_joined_public_{table}_entry"):
+            (row,) = await call(tool, where={second: {"eq": "high"}}, order_by=[{"field": first}])
+            assert (row[first], row[second], row["public_entry_id"]) == ("low", "high", 7)
 
 
 async def test_a_threshold_of_inner_product_is_the_negative_of_the_product(db):
