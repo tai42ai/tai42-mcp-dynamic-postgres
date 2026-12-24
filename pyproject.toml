@@ -24,7 +24,8 @@ classifiers = [
 dependencies = [
     "click>=8.2.1",
     "psycopg[binary]>=3.2.9",
-    "psycopg-pool>=3.2",
+    # Before 3.3.1 its wait for a connection drops a cancel that comes as the connection does.
+    "psycopg-pool>=3.3.1",
     "pydantic-settings>=2.10.1",
     "pydantic>=2.14",
     "python-dotenv>=0.21.0",

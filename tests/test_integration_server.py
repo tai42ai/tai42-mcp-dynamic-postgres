@@ -304,6 +304,7 @@ class Relay:
         self.listening.close()
         for pump in self.pumps:
             pump.cancel()
+        await asyncio.gather(*self.pumps, return_exceptions=True)
 
     async def relay(self, reader, writer):
         up_reader, up_writer = await asyncio.open_connection(self.host, self.port)
@@ -311,11 +312,13 @@ class Relay:
         self.pumps.append(asyncio.create_task(self.pump(up_reader, writer)))
 
     async def pump(self, reader, writer):
-        while data := await reader.read(65536):
-            await self.passing.wait()
-            writer.write(data)
-            await writer.drain()
-        writer.close()
+        try:
+            while data := await reader.read(65536):
+                await self.passing.wait()
+                writer.write(data)
+                await writer.drain()
+        finally:
+            writer.close()
 
     def hold(self):
         self.passing.clear()
@@ -340,7 +343,7 @@ async def call_update(process, transport, port):
             await client.call_tool(UPDATE["name"], UPDATE["arguments"])
 
 
-async def ended(process, call):
+async def end_server_and_call(process, call):
     """End ``process`` and ``call``; the end of the server fails a call that waits for its answer."""
     process.kill()
     process.communicate()
@@ -364,7 +367,7 @@ async def test_a_server_ended_by_a_signal_during_a_statement_ends_the_statement(
         assert await becomes(LOCKED, empty=True, seconds=1)
         assert await rows_of("SELECT name FROM shop.parts WHERE id = 1") == [("bolt",)]
     finally:
-        await ended(process, call)
+        await end_server_and_call(process, call)
 
 
 @pytest.mark.usefixtures("shop", "interruptible")
@@ -385,4 +388,6 @@ async def test_a_second_signal_ends_a_server_whose_database_does_not_answer(tran
             process.send_signal(signal.SIGINT)
             assert await asyncio.to_thread(process.wait, 30) == 130
         finally:
-            await ended(process, call)
+            await end_server_and_call(process, call)
+            # The cancel never reached the database, whose statement would hold the table to its end.
+            await run_sql("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE relation = 'shop.parts'::regclass")

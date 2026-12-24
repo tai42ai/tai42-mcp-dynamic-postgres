@@ -221,24 +221,30 @@ async def test_a_failure_of_the_work_reaches_the_caller(fake_pool, caplog, door)
 
 
 async def cancelled_at_its_wait(door, work):
-    """Run ``work`` through ``door`` and cancel its scope, as the server does; return whether the cancel came out."""
-    waits = asyncio.Event()
+    """Run ``work`` through ``door`` and cancel its scope, as the server does; return whether the cancel came out.
+
+    ``work`` sets its first event as it begins to wait for the second, which is set once the call has left: work that
+    was not cancelled ends there.
+    """
+    waits, left = asyncio.Event(), asyncio.Event()
     with CancelScope() as scope:
         running = asyncio.ensure_future(waits.wait())
         running.add_done_callback(lambda _: scope.cancel())
-        await door(lambda _cur: work(waits))
+        await door(lambda _cur: work(waits, left))
+    left.set()
     return scope.cancelled_caught
 
 
-async def ends_in_three_steps(waits, steps):
+async def ends_in_three_steps(waits, left, steps):
     """Wait until cancelled, then wait three times more, as psycopg's cancel of a statement does; note each in steps."""
     waits.set()
     try:
-        await asyncio.sleep(60)
-    finally:
+        await left.wait()
+    except asyncio.CancelledError:
         for step in range(3):
             await asyncio.sleep(0.001)
             steps.append(step)
+        raise
 
 
 @DOORS
@@ -249,7 +255,7 @@ async def test_a_cancelled_call_leaves_at_once_and_the_pool_closes_after_its_wor
         order.append("closed")
 
     (await fake_pool.get_connection_pool()).close = close
-    assert await cancelled_at_its_wait(getattr(fake_pool, door), lambda waits: ends_in_three_steps(waits, order))
+    assert await cancelled_at_its_wait(getattr(fake_pool, door), lambda *events: ends_in_three_steps(*events, order))
     assert order == []
     await fake_pool.close_connection_pool()
     assert order == [0, 1, 2, "closed"]
@@ -257,12 +263,12 @@ async def test_a_cancelled_call_leaves_at_once_and_the_pool_closes_after_its_wor
 
 
 async def test_what_the_work_of_a_cancelled_call_fails_with_is_logged(fake_pool, caplog):
-    async def work(waits):
+    async def work(waits, left):
         waits.set()
         try:
-            await asyncio.sleep(60)
-        finally:
-            raise ValueError("failed after the cancel")
+            await left.wait()
+        except asyncio.CancelledError:
+            raise ValueError("failed after the cancel") from None
 
     assert await cancelled_at_its_wait(fake_pool.run_write, work)
     await fake_pool.close_connection_pool()

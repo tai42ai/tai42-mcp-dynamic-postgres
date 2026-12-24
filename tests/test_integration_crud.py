@@ -4,6 +4,7 @@ Marked `integration`: they need Docker and the `test-integration` extra, and fai
 without either. Run with: pytest -m integration
 """
 
+import asyncio
 import datetime
 import uuid
 from decimal import Decimal
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from given_row import given_row
 from row_arguments import row_arguments
 from served_tools import run_sql, served
+from tai42_mcp_dynamic_postgres.database.connection import close_connection_pool, get_connection_pool, run_read
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 
@@ -560,3 +562,43 @@ async def test_a_column_is_never_null_only_where_every_table_read_through_its_ow
         assert await call("select_app_middle") == rows[1:]
         with pytest.raises(ToolError, match=r"params\.0\.n\n +Input should be a valid integer"):
             await call("insert_app_top", params=[{"key": 3, "n": None}])
+
+
+async def begun_beside_a_cancel(turns):
+    """Cancel a call that waits for the one connection ``turns`` turns of the loop after that is given back.
+
+    Return whether the call's work began before its cancel, and whether it began after it.
+    """
+    held, free, begun = asyncio.Event(), asyncio.Event(), []
+
+    async def hold(_cur):
+        held.set()
+        await free.wait()
+
+    async def work(_cur):
+        begun.append(bool(asyncio.current_task().cancelling()))
+
+    holder = asyncio.create_task(run_read(hold))
+    await held.wait()
+    call = asyncio.create_task(run_read(work))
+    pool = await get_connection_pool()
+    while not pool.get_stats()["requests_waiting"]:
+        await asyncio.sleep(0)
+    free.set()
+    for _ in range(turns):
+        await asyncio.sleep(0)
+    call.cancel()
+    await asyncio.wait([holder, call])
+    await close_connection_pool()
+    return False in begun, True in begun
+
+
+@pytest.mark.usefixtures("db")
+async def test_a_call_cancelled_as_a_connection_comes_free_does_not_begin_its_work(set_settings):
+    set_settings(PG_POOL_MIN_SIZE="1", PG_POOL_MAX_SIZE="1")
+    await close_connection_pool()
+    before, after = zip(*[await begun_beside_a_cancel(turns) for turns in range(30)], strict=True)
+    assert not any(after)
+    # The cancels lie on both sides of the moment the call is handed the connection.
+    assert not before[0]
+    assert before[-1]
