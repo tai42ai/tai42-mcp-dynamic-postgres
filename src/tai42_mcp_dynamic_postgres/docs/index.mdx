@@ -152,7 +152,9 @@ keys: `AND`, `OR`, `NOT`.
 A value is written and compared as PostgreSQL reads the text given, the same in `insert`, `update`
 and every filter but `knn`, whose `query` is read as a list of floats before it is sent. So what
 `select` returned goes back as it is, but for a `json[]` or `jsonb[]` of more than one dimension:
-its list is written and compared as an array of one, each inner list a JSON value of it.
+its list is written and compared as an array of one, each inner list a JSON value of it. A number
+inside a JSON value that PostgreSQL writes with a fraction or an exponent is read as the nearest double,
+exact to 15 significant digits, or as null past a double's range, and goes back as that.
 A value is first checked as the type of its column: one that is not of the type, such as `5.5`
 for an `integer`, a number for a date or time, or an offset for a `timestamp`, is refused with the name of the field. What PostgreSQL does
 not read, such as `true` for an `integer`, `"1e400"` for a `real`, a value past a column's range or
