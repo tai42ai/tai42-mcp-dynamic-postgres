@@ -63,10 +63,11 @@ def test_each_further_copy_is_named_one_in_the_same_file_too(root: Path, capsys:
     assert places == {"src/one.py:2-13", "src/one.py:17-28", "tests/two.py:2-13"}
 
 
-def test_an_import_inside_a_copy_hides_nothing(root: Path) -> None:
-    text = BLOCK.format(name="two").replace("    total = 0\n", "    total = 0\nimport math\n")
-    (root / "src/two.py").write_text(text)
-    assert main() == 1
+def test_one_line_imports_at_the_start_of_a_line_are_no_copy(root: Path) -> None:
+    imports = "".join(f"from package.part_{part} import first_{part}, second_{part}\n" for part in range(8))
+    (root / "src/two.py").write_text(f"{imports}\nTWO = 2\n")
+    (root / "src/three.py").write_text(f"{imports}\nTHREE = 3\n")
+    assert main() == 0
 
 
 def test_a_scan_that_reads_no_file_fails(root: Path) -> None:
