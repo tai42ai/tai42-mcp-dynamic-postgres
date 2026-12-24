@@ -17,19 +17,28 @@ def _key_sql(key: JoinKey) -> sql.Composed:
     )
 
 
-def _joined_on(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
-    """Return what the table of ``table_parts`` is joined on: its first key, and each other one.
+def _absent_sql(table_parts: List[str], key: JoinKey) -> sql.Composed:
+    """Return the predicate that a column of ``key`` is null in the table joined before that of ``table_parts``."""
+    earlier = [right if left[:-1] == table_parts else left for left, right in key]
+    return sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(*column)) for column in earlier)
 
-    Another key does not count in a row where the earlier table's columns of it are null: that table has no row
-    there, and the joined one would be lost with it.
+
+def _joined_on(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
+    """Return what the table is joined on: with one key, the key.
+
+    With several, a row joins where one holds and none fails, a key to an earlier table whose columns of it are
+    null there neither holding nor failing.
     """
-    first, *others = keys
-    on_sql = _key_sql(first)
-    for key in others:
-        earlier = [right if left[:-1] == table_parts else left for left, right in key]
-        absent = sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(*column)) for column in earlier)
-        on_sql += sql.SQL(" AND ({} OR {})").format(_key_sql(key), absent)
-    return on_sql
+    if len(keys) == 1:
+        return _key_sql(keys[0])
+    held: List[sql.Composable] = []
+    absent: List[sql.Composable] = []
+    for key in keys:
+        several = sql.SQL("({})" if len(key) > 1 else "{}")
+        held.append(several.format(_key_sql(key)))
+        absent.append(several.format(_absent_sql(table_parts, key)))
+    not_failed = [sql.SQL("({} OR {})").format(*pair) for pair in zip(held, absent, strict=True)]
+    return sql.SQL(" AND ").join([sql.SQL("({})").format(sql.SQL(" OR ").join(held)), *not_failed])
 
 
 async def select_joined_tmpl(

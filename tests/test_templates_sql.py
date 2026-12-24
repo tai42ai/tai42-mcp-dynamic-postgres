@@ -430,6 +430,46 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
     assert rows == [{"public_users_id": 1, "public_orgs_title": "Acme"}]
 
 
+@pytest.mark.parametrize(
+    ("keys", "on"),
+    [
+        (
+            [
+                [(["app", "alert", "account_id"], ["app", "account", "id"])],
+                [(["app", "alert", "event_id"], ["app", "event", "id"])],
+            ],
+            '("app"."alert"."account_id" = "app"."account"."id" OR "app"."alert"."event_id" = "app"."event"."id") '
+            'AND ("app"."alert"."account_id" = "app"."account"."id" OR "app"."account"."id" IS NULL) '
+            'AND ("app"."alert"."event_id" = "app"."event"."id" OR "app"."event"."id" IS NULL)',
+        ),
+        # The table before it may be the one that holds the key, and a key may have several columns.
+        (
+            [
+                [(["app", "event", "alert_id"], ["app", "alert", "id"])],
+                [(["app", "alert", "x"], ["app", "pair", "x"]), (["app", "alert", "y"], ["app", "pair", "y"])],
+            ],
+            '("app"."event"."alert_id" = "app"."alert"."id" '
+            'OR ("app"."alert"."x" = "app"."pair"."x" AND "app"."alert"."y" = "app"."pair"."y")) '
+            'AND ("app"."event"."alert_id" = "app"."alert"."id" OR "app"."event"."alert_id" IS NULL) '
+            'AND (("app"."alert"."x" = "app"."pair"."x" AND "app"."alert"."y" = "app"."pair"."y") '
+            'OR ("app"."pair"."x" IS NULL OR "app"."pair"."y" IS NULL))',
+        ),
+    ],
+)
+async def test_select_joined_exact_sql_of_a_table_with_several_keys(capture, keys, on):
+    from tai42_mcp_dynamic_postgres.gen.templates.select_joined import select_joined_tmpl
+
+    cap = capture()
+    await select_joined_tmpl(
+        [(["app", "alert", "id"], "app_alert_id")],
+        {"app_alert_id": ColumnValue(int)},
+        ["app", "account"],
+        [(["app", "alert"], keys)],
+        *row_arguments(),
+    )
+    assert rendered(cap).split(" ON ") == ['SELECT "app"."alert"."id" FROM "app"."account" LEFT JOIN "app"."alert"', on]
+
+
 async def test_select_joined_empty_projection_raises(capture):
     from tai42_mcp_dynamic_postgres.gen.templates.select_joined import select_joined_tmpl
 

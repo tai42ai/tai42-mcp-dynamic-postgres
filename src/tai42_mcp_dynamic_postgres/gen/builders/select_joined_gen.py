@@ -177,7 +177,7 @@ class SelectJoinedGen(BaseGen):
             func_name=self.func_name(joined_group),
             model_name=model_name,
             tables_str=", ".join(group),
-            conditions_str=", ".join(" and ".join(_described(key) for key in keys) for _, keys in joins),
+            conditions_str=", ".join(_described(key) for _, keys in joins for key in keys),
             select_items=repr(select_items),
             columns=column_values_source(columns),
             from_parts=repr(from_parts),

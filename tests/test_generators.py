@@ -377,6 +377,21 @@ def test_join_three_tables():
     )
 
 
+def test_a_join_says_every_key_of_a_table_that_has_several():
+    tables = schema(
+        table("public.a", [col("id", "int")], pk=["id"]),
+        table("public.b", [col("id", "int"), col("a_id", "int")], pk=["id"]),
+        table("public.c", [col("a_id", "int"), col("b_id", "int")]),
+    )
+    fks = [
+        ("public.b", ["a_id"], "public.a", ["id"]),
+        ("public.c", ["a_id"], "public.a", ["id"]),
+        ("public.c", ["b_id"], "public.b", ["id"]),
+    ]
+    code = generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=fks)
+    assert "Joined on: public.b.a_id = public.a.id, public.c.a_id = public.a.id, public.c.b_id = public.b.id.\n" in code
+
+
 def test_join_table_not_in_schema_raises():
     with pytest.raises(ValueError, match=r"ghost'.*public\.events"):
         SelectJoinedGen([["public.users", "public.ghost"]]).generate_tools(

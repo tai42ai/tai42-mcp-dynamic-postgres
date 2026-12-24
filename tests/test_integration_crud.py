@@ -517,12 +517,12 @@ async def test_a_joined_table_is_joined_on_its_key_with_every_table_before_it():
     for names, joined_on, expected in (
         (
             ["account", "event", "alert"],
-            "app.alert.account_id = app.account.id and app.alert.event_id = app.event.id",
+            "app.alert.account_id = app.account.id, app.alert.event_id = app.event.id",
             [(1, 10, 100), (1, 11, 101), (2, None, 102), (3, 30, None)],
         ),
         (
             ["event", "alert", "account"],
-            "app.event.account_id = app.account.id and app.alert.account_id = app.account.id",
+            "app.event.account_id = app.account.id, app.alert.account_id = app.account.id",
             [(10, 100, 1), (11, 101, 1), (30, None, 3)],
         ),
     ):
@@ -532,6 +532,26 @@ async def test_a_joined_table_is_joined_on_its_key_with_every_table_before_it():
             fields = [f"app_{name}_id" for name in names]
             rows = await call(tool, order_by=[{"field": field} for field in fields])
             assert [tuple(row[field] for field in fields) for row in rows] == expected
+
+
+@pytest.mark.usefixtures("db")
+async def test_a_joined_table_is_joined_on_the_key_that_holds_where_another_ones_table_has_no_row():
+    await run_sql(
+        "DROP SCHEMA IF EXISTS app CASCADE",
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.a (id int PRIMARY KEY)",
+        "CREATE TABLE app.b (id int PRIMARY KEY, a_id int REFERENCES app.a)",
+        "CREATE TABLE app.c (id int PRIMARY KEY, a_id int REFERENCES app.a)",
+        "CREATE TABLE app.d (id int PRIMARY KEY, b_id int REFERENCES app.b, c_id int REFERENCES app.c)",
+        "INSERT INTO app.a VALUES (1), (3)",
+        "INSERT INTO app.b VALUES (10, 1)",
+        "INSERT INTO app.c VALUES (20, 1), (30, 3)",
+        "INSERT INTO app.d VALUES (100, 10, 20), (300, NULL, 30)",
+    )
+    async with served(select_joined=[[f"app.{name}" for name in "abcd"]]) as call:
+        fields = [f"app_{name}_id" for name in "abcd"]
+        rows = await call("select_joined_app_a_b_c_d", order_by=[{"field": fields[0]}])
+        assert [tuple(row[field] for field in fields) for row in rows] == [(1, 10, 20, 100), (3, None, 30, 300)]
 
 
 @pytest.mark.usefixtures("db")
