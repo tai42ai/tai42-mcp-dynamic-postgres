@@ -359,37 +359,34 @@ def test_join_reverse_fk_direction():
     assert_joins(code, (["public", "orgs"], [[(["public", "orgs", "owner_id"], ["public", "users", "id"])]]))
 
 
-def test_join_three_tables():
+def three_joined(*fks):
+    """Return the code of the join of ``public.a``, ``b`` and ``c`` over the keys ``fks``."""
     tables = schema(
-        table("public.a", [col("id", "int", has_default=True)], pk=["id"]),
-        table("public.b", [col("id", "int", has_default=True), col("a_id", "Optional[int]")], pk=["id"]),
-        table("public.c", [col("id", "int", has_default=True), col("b_id", "Optional[int]")], pk=["id"]),
+        table("public.a", [col("id", "int")], pk=["id"]),
+        table("public.b", [col("id", "int"), col("a_id", "Optional[int]")], pk=["id"]),
+        table("public.c", [col("id", "int"), col("a_id", "Optional[int]"), col("b_id", "Optional[int]")], pk=["id"]),
     )
-    fks = [
-        ("public.b", ["a_id"], "public.a", ["id"]),
-        ("public.c", ["b_id"], "public.b", ["id"]),
-    ]
-    code = generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=fks)
+    return generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=list(fks))
+
+
+B_TO_A = ("public.b", ["a_id"], "public.a", ["id"])
+C_TO_A = ("public.c", ["a_id"], "public.a", ["id"])
+C_TO_B = ("public.c", ["b_id"], "public.b", ["id"])
+
+
+def test_join_three_tables():
     assert_joins(
-        code,
+        three_joined(B_TO_A, C_TO_B),
         (["public", "b"], [[(["public", "b", "a_id"], ["public", "a", "id"])]]),
         (["public", "c"], [[(["public", "c", "b_id"], ["public", "b", "id"])]]),
     )
 
 
 def test_a_join_says_every_key_of_a_table_that_has_several():
-    tables = schema(
-        table("public.a", [col("id", "int")], pk=["id"]),
-        table("public.b", [col("id", "int"), col("a_id", "int")], pk=["id"]),
-        table("public.c", [col("a_id", "int"), col("b_id", "int")]),
+    assert (
+        "Joined on: public.b.a_id = public.a.id, public.c.a_id = public.a.id, public.c.b_id = public.b.id.\n"
+        in three_joined(B_TO_A, C_TO_A, C_TO_B)
     )
-    fks = [
-        ("public.b", ["a_id"], "public.a", ["id"]),
-        ("public.c", ["a_id"], "public.a", ["id"]),
-        ("public.c", ["b_id"], "public.b", ["id"]),
-    ]
-    code = generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=fks)
-    assert "Joined on: public.b.a_id = public.a.id, public.c.a_id = public.a.id, public.c.b_id = public.b.id.\n" in code
 
 
 def test_join_table_not_in_schema_raises():
