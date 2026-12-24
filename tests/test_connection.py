@@ -1,6 +1,7 @@
 """Unit tests for the connection-pool singleton: lazy build, single-open, close
-semantics, the read-path autocommit reset, and error surfacing on checkout. The
-psycopg pool and connections are stubbed throughout.
+semantics, the read-path autocommit reset, and what an error does in the pool's
+opening, in the reading and in the reset. The psycopg pool and connections are
+stubbed throughout.
 """
 
 import pytest

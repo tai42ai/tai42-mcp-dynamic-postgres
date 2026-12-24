@@ -1,6 +1,6 @@
 """The authored tai-plugin.yml validates as a contract-less mcp-server spec, both
 copies stay in sync, and its mcp.env markers name every setting of the server and
-the libpq variables the docs tell a user to set, each that has a default with that default.
+the libpq variables listed in this file, each that has a default with that default.
 """
 
 from __future__ import annotations
