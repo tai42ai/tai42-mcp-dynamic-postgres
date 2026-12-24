@@ -393,7 +393,9 @@ async def test_select_joined_runtime(db):
         (["public", "books", "title"], "public_books_title"),
     ]
     from_parts = ["public", "authors"]
-    joins = [(["public", "books"], [([(["public", "authors", "id"], ["public", "books", "author_id"])], [])])]
+    joins = [
+        (["public", "books"], [([(["public", "authors", "id"], ["public", "books", "author_id"])], [], ["integer"])])
+    ]
 
     rows = await select_joined_tmpl(
         select_items,
