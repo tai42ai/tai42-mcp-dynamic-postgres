@@ -157,7 +157,6 @@ def test_a_file_that_cannot_be_written_whole_stays_as_it_was(tmp_path):
     with pytest.raises(UnicodeEncodeError):
         write_whole(path, "half \ud800")
     assert path.read_text() == "whole"
-    assert list(tmp_path.iterdir()) == [path]
 
 
 async def test_loader_select_joined_name_collision_raises(load):

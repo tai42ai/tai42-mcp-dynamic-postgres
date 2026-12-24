@@ -32,8 +32,5 @@ def tools_folder(**choices: Any) -> Path:
 def write_whole(path: Path, text: str) -> None:
     """Write ``text`` to ``path`` in one step: another process reads the old file or the new one, never a part."""
     beside = path.with_name(f".{path.name}.{uuid4().hex}")
-    try:
-        beside.write_text(text, encoding="utf-8")
-        beside.replace(path)
-    finally:
-        beside.unlink(missing_ok=True)
+    beside.write_text(text, encoding="utf-8")
+    beside.replace(path)

@@ -156,11 +156,7 @@ def _import_file(module_name: str, path: Path) -> None:
         raise ImportError(f"no module can be made of {path}")
     module = module_from_spec(spec)
     sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        del sys.modules[module_name]
-        raise
+    spec.loader.exec_module(module)
 
 
 async def _import_and_track_tools(gen_list: List[BaseGen], folder: Path) -> None:
