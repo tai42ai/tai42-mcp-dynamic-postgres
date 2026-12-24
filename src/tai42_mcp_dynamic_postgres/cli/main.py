@@ -4,8 +4,10 @@ import asyncio
 import logging
 import os
 import signal
+import socket
 import sys
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Generator
+from contextlib import contextmanager
 from typing import Any, Literal, Optional, Tuple
 
 import click
@@ -37,6 +39,25 @@ async def _serve(transport: TransportName, **address: Any) -> None:
         serving.cancel()
 
 
+@contextmanager
+def _woken_by_signals() -> Generator[None]:
+    """Have every signal wake the loop.
+
+    Python only notes a signal that comes just before the loop sleeps, and runs its handler at the loop's next event.
+    """
+    loop, (woken, waker) = asyncio.get_running_loop(), socket.socketpair()
+    with woken, waker:
+        woken.setblocking(False)
+        waker.setblocking(False)
+        loop.add_reader(woken, woken.recv, 4096)
+        before = signal.set_wakeup_fd(waker.fileno())
+        try:
+            yield
+        finally:
+            signal.set_wakeup_fd(before)
+            loop.remove_reader(woken)
+
+
 async def _until_terminated(running: Coroutine[Any, Any, Optional[int]]) -> Optional[int]:
     """Await ``running``; SIGTERM cancels it, as an interrupt does.
 
@@ -49,7 +70,8 @@ async def _until_terminated(running: Coroutine[Any, Any, Optional[int]]) -> Opti
 
     before = signal.signal(signal.SIGTERM, terminate)
     try:
-        return await task
+        with _woken_by_signals():
+            return await task
     finally:
         signal.signal(signal.SIGTERM, before)
 

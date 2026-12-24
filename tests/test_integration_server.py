@@ -26,6 +26,17 @@ pytestmark = pytest.mark.integration
 COMMAND = [sys.executable, "-m", "tai42_mcp_dynamic_postgres.cli.main"]
 
 
+# The command, its main thread closed to both signals. Another thread takes them, so the main thread sleeps on, as it
+# does when a signal comes just before its sleep.
+WITH_SIGNALS_TO_ANOTHER_THREAD = """
+import signal, threading
+threading.Thread(target=threading.Event().wait, daemon=True).start()
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT, signal.SIGTERM])
+from tai42_mcp_dynamic_postgres.cli.main import main
+main()
+"""
+
+
 def server(*arguments, log_file=None):
     """Return a client that starts the command with ``arguments`` and the test's settings, over stdio."""
     return Client(StdioTransport(COMMAND[0], [*COMMAND[1:], *arguments], env=dict(os.environ), log_file=log_file))
@@ -244,11 +255,11 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def start_command(transport, port, **settings):
-    """Start the command on ``transport`` with the test's settings, ``settings`` among them."""
+def start_command(transport, port, command=COMMAND, **settings):
+    """Start ``command`` on ``transport`` with the test's settings, ``settings`` among them."""
     arguments = [] if transport == "stdio" else ["-t", transport, "--port", str(port)]
     return subprocess.Popen(
-        [*COMMAND, *arguments],
+        [*command, *arguments],
         env={**os.environ, **settings},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -283,6 +294,21 @@ async def test_a_server_ends_at_a_signal_with_its_code(transport, sent, code):
         assert "Traceback" not in errors
         # What was logged before the end is all there.
         assert "Starting MCP server" in errors
+    finally:
+        process.kill()
+        process.communicate()
+
+
+@pytest.mark.usefixtures("db", "interruptible")
+@pytest.mark.parametrize(("sent", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 0)])
+async def test_a_signal_that_leaves_the_loop_asleep_ends_an_idle_server(sent, code):
+    process = start_command("stdio", None, command=[sys.executable, "-c", WITH_SIGNALS_TO_ANOTHER_THREAD])
+    try:
+        initialize_over_stdio(process)
+        # Time for the loop to fall asleep, with no event to come.
+        await asyncio.sleep(1)
+        process.send_signal(sent)
+        assert await asyncio.to_thread(process.wait, 10) == code
     finally:
         process.kill()
         process.communicate()
