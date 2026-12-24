@@ -293,10 +293,11 @@ def test_views_get_no_write_tools_but_do_get_select():
     assert "async def select_public_v_users" in generated(SelectGen(), tables=tbl, fks=[])
 
 
-def test_partitioned_table_gets_write_tools():
+@pytest.mark.parametrize("gen", [InsertGen(), UpdateGen(), DeleteGen()], ids=lambda gen: gen.prefix)
+def test_partitioned_table_gets_write_tools(gen):
     part = table("public.events", [col("id", "int", has_default=True), col("k", "Optional[str]")], pk=["id"], kind="p")
     tbl = schema(part)
-    assert "async def insert_public_events" in generated(InsertGen(), tables=tbl, fks=[])
+    assert f"async def {gen.prefix}_public_events" in generated(gen, tables=tbl, fks=[])
 
 
 def test_join_schema_qualified_aliases():
