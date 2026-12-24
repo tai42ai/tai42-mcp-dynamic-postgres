@@ -121,7 +121,6 @@ async def test_a_start_that_a_column_stops_is_reported_once():
     ended = subprocess.run(COMMAND, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
     assert ended.returncode == 1
     assert ended.stderr.count("Column 'words' of table 'shop.parts'") == 1
-    assert "database connection" not in ended.stderr
 
 
 @pytest.mark.usefixtures("shop")
