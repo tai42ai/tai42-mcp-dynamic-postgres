@@ -26,6 +26,9 @@ _COMPARISON_OPS: Dict[str, sql.SQL] = {
     "not_ilike": sql.SQL("NOT ILIKE"),
 }
 
+# The operators that match a text against a pattern.
+_PATTERN_OPS = frozenset({"like", "not_like", "ilike", "not_ilike"})
+
 _EMPTY_FILTER = (
     "The provided `where` filter is empty, or holds an empty AND, OR or NOT: that part resolves to no predicate. "
     "Give each part a real condition, or leave it out. Omit `where` entirely to match all rows."
@@ -103,6 +106,16 @@ def _refusal(field: str, error: ValidationError) -> str:
     return f"The filter on {field!r} has the value {details[0]['input']!r}, which the column does not take: {reasons}"
 
 
+def _pattern_operand(field: str, operator: str, column: Column, value: str) -> Any:
+    """Return the pattern ``value`` as it is bound; a column whose type takes no such text raises."""
+    try:
+        return column.operand(value)
+    except ValidationError as error:
+        raise ValueError(
+            f"The filter on {field!r} uses {operator!r}, which matches text alone, and the column is of another type."
+        ) from error
+
+
 def _operands(field: str, column: Column, items: List[Any]) -> List[Any]:
     """Return ``items`` as they are bound. A null among them would leave the list matching no row, or too few."""
     if any(item is None for item in items):
@@ -122,7 +135,8 @@ def _render_condition(field: str, column: Column, condition: FilterOp, params: L
             params.extend([vector_literal(knn.query), knn.threshold])
         elif operator in _COMPARISON_OPS:
             clauses.append(sql.SQL("{} {} %s").format(ident, _COMPARISON_OPS[operator]))
-            params.append(column.operand(value))
+            is_pattern = operator in _PATTERN_OPS
+            params.append(_pattern_operand(field, operator, column, value) if is_pattern else column.operand(value))
         elif operator == "is_null":
             null_sql = sql.SQL("NULL") if value else sql.SQL("NOT NULL")
             clauses.append(sql.SQL("{} IS {}").format(column.null_tested, null_sql))

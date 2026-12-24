@@ -280,3 +280,12 @@ def test_a_value_that_is_not_of_its_columns_type_is_refused_by_the_fields_name(
     where = WhereFilter.model_validate({"NOT": {"c": operators(value)}})
     with pytest.raises(ValueError, match=f"The filter on 'c' has the value .*{reason}"):
         build_where_clause(where, resolver)
+
+
+@pytest.mark.parametrize("operator", ["like", "not_like", "ilike", "not_ilike"])
+@pytest.mark.parametrize("annotation", [Timestamp, Numeric, int, Array[int]])
+def test_a_pattern_for_a_column_that_is_not_text_is_refused_by_its_operator(annotation, operator):
+    resolver = resolver_from_columns({"c": ColumnValue(annotation)})
+    with pytest.raises(ValueError, match=f"^The filter on 'c' uses {operator!r}, which matches text alone") as caught:
+        build_where_clause(WhereFilter.model_validate({"c": {operator: "2024-01%"}}), resolver)
+    assert "2024-01%" not in str(caught.value)
