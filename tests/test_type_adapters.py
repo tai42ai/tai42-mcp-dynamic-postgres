@@ -58,14 +58,14 @@ def _without_text_types(monkeypatch):
     monkeypatch.setattr("tai42_mcp_dynamic_postgres.database.type_adapters.register_text_types", register_nothing)
 
 
-@pytest.mark.filterwarnings("error")
-async def test_a_database_without_pgvector_gets_no_vector_loader_and_no_warning(monkeypatch):
+async def test_a_database_without_pgvector_gets_no_vector_loader_and_no_warning(monkeypatch, caplog):
     from tai42_mcp_dynamic_postgres.database.type_adapters import register_types_loaders
 
     _without_text_types(monkeypatch)
     conn = _FakeAdaptConn()
     await register_types_loaders(conn)
     assert conn.adapters.loaders == []
+    assert caplog.records == []
 
 
 async def test_the_vector_type_is_loaded_as_a_list(monkeypatch):
