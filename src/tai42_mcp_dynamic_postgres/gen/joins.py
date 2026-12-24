@@ -13,3 +13,8 @@ JoinCondition = Tuple[List[str], List[str]]
 JoinKey = Tuple[List[JoinCondition], List[List[str]]]
 # A join step as (join_table_parts, [keys...]), a key per table before it that one relates it to.
 JoinStep = Tuple[List[str], List[JoinKey]]
+
+
+def own_and_earlier(table_parts: List[str], predicates: List[JoinCondition]) -> List[JoinCondition]:
+    """Return each predicate with the column of the joined table first and that of the earlier one second."""
+    return [(left, right) if left[:-1] == table_parts else (right, left) for left, right in predicates]

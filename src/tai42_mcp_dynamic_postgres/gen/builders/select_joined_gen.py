@@ -5,7 +5,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk, column_values_source, may_hold_null
 from tai42_mcp_dynamic_postgres.gen.builders.select_text import SELECT_SIGNATURE, select_imports
-from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinKey, JoinStep, SelectItem
+from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinKey, JoinStep, SelectItem, own_and_earlier
 from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
 
@@ -126,7 +126,7 @@ class SelectJoinedGen(BaseGen):
             table_parts = t.split(".")
             keys: List[JoinKey] = []
             for predicates, *_ in related:
-                earlier = [right if left[:-1] == table_parts else left for left, right in predicates]
+                earlier = [column for _, column in own_and_earlier(table_parts, predicates)]
                 keys.append((predicates, [column for column in earlier if column not in never_null]))
             joins.append((table_parts, keys))
         return joins

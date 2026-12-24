@@ -1,12 +1,12 @@
 """Runtime helper backing the generated ``select_joined`` tools."""
 
-from typing import Any, Dict, List
+from typing import Any, List
 
 from psycopg import sql
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues
 from tai42_mcp_dynamic_postgres.gen.filters.builder import resolver_from_select_items
-from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinKey, JoinStep, SelectItem
+from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinKey, JoinStep, SelectItem, own_and_earlier
 from tai42_mcp_dynamic_postgres.gen.templates.select_runner import RowArguments, run_select
 
 _AND = sql.SQL(" AND ")
@@ -31,18 +31,13 @@ def _absent_sql(nullable: List[List[str]]) -> sql.Composed:
     return sql.SQL("({})" if len(nullable) > 1 else "{}").format(tests)
 
 
-def _earlier_by_own(table_parts: List[str], predicates: List[JoinCondition]) -> Dict[str, List[str]]:
-    """Return the earlier table's column of each predicate, by the name of the joined table's own."""
-    sides = ((left, right) if left[:-1] == table_parts else (right, left) for left, right in predicates)
-    return {own[-1]: earlier for own, earlier in sides}
-
-
 def _one_holds(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
     """Return the clause that at least one of ``keys`` holds, given that none fails."""
     for predicates, nullable in keys:
         if not nullable:
             return _key_sql(predicates)
-    earlier = [_earlier_by_own(table_parts, predicates) for predicates, _ in keys]
+    # The earlier table's columns of each key, by the names of the joined table's own.
+    earlier = [{own[-1]: column for own, column in own_and_earlier(table_parts, predicates)} for predicates, _ in keys]
     if any(columns.keys() != earlier[0].keys() for columns in earlier):
         return sql.SQL("({})").format(_OR.join(_held_sql(predicates) for predicates, _ in keys))
     present = [
