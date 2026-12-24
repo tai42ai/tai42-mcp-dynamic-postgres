@@ -1,6 +1,6 @@
 """Map PostgreSQL types to Python annotations and build Pydantic row models."""
 
-from typing import FrozenSet, List, Optional, Tuple
+from typing import Collection, FrozenSet, List, Optional, Tuple
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ValueForm
 
@@ -99,20 +99,29 @@ def field_name(column: str) -> str:
 
 
 def sql_columns_to_pydantic_model(
-    prefix: str, table: str, columns: List[Tuple[str, str]], refuse_unknown: bool = False
+    prefix: str,
+    table: str,
+    columns: List[Tuple[str, str]],
+    refuse_unknown: bool = False,
+    omittable: Collection[str] = (),
 ) -> Tuple[str, str]:
     """Return the model class name and its generated source for the given columns.
 
     ``table`` is unchanged in the class name but for its dots, so two tables whose
     tools differ in name never share a model. Optional-typed columns default to
     ``None``. A row is given under the names of its columns, whatever serialises it.
-    With ``refuse_unknown`` a value for any other name is an error.
+    With ``refuse_unknown`` a value for any other name is an error. A column of
+    ``omittable`` may be left out whatever its type, and the schema names no default
+    for it: a null given is not the same as no value.
     """
     operation = "".join(word.capitalize() for word in prefix.split("_"))
     model_name = f"{operation}Row_{table.replace('.', '_')}"
 
     def format_field(col: str, typ: str) -> str:
-        default = "default=None, " if typ.startswith("Optional[") else ""
+        if col in omittable:
+            default = "default_factory=lambda: None, "
+        else:
+            default = "default=None, " if typ.startswith("Optional[") else ""
         return f'    {field_name(col)}: {typ} = Field({default}alias="{col}")'
 
     config = '"serialize_by_alias": True' + (', "extra": "forbid"' if refuse_unknown else "")

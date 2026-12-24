@@ -9,10 +9,12 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from fastmcp.exceptions import ToolError
 from pydantic import BaseModel, Field
 
 from given_row import given_row
 from row_arguments import row_arguments
+from served_tools import run_sql, served
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 
@@ -434,3 +436,35 @@ async def test_server_starts_and_serves_generated_tools(items):
 
         result = await client.call_tool("select_public_items", {})
         assert result is not None
+
+
+@pytest.mark.usefixtures("db")
+async def test_a_write_is_told_which_columns_take_a_null_and_which_may_be_left_out():
+    await run_sql(
+        "DROP SCHEMA IF EXISTS app CASCADE",
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.t (key int PRIMARY KEY, n int NOT NULL DEFAULT 7, state text DEFAULT 'open', note text)",
+    )
+    async with served() as call:
+        takes_null = {"key": False, "n": False, "state": True, "note": True}
+        inserted = call.tools["insert_app_t"].inputSchema["properties"]["params"]["items"]
+        updated = call.tools["update_app_t"].inputSchema["$defs"]["UpdateRow_app_t"]
+        for row, required in ((inserted, ["key"]), (updated, [])):
+            assert {name: "null" in str(column) for name, column in row["properties"].items()} == takes_null
+            assert row.get("required", []) == required
+            # What a column left out is, no null tells: its default in the database, or the value it has.
+            assert not [name for name, column in row["properties"].items() if "default" in column]
+
+        await call("insert_app_t", params=[{"key": 1}, {"key": 2, "n": 5, "state": None}])
+        assert await call("select_app_t", order_by=[{"field": "key"}]) == [
+            {"key": 1, "n": 7, "state": "open", "note": None},
+            {"key": 2, "n": 5, "state": None, "note": None},
+        ]
+        with pytest.raises(ToolError, match=r"params\.0\.n\n +Input should be a valid integer"):
+            await call("insert_app_t", params=[{"key": 3, "n": None}])
+        with pytest.raises(ToolError, match=r"data\.n\n +Input should be a valid integer"):
+            await call("update_app_t", data={"n": None}, where={"key": {"eq": 1}})
+        assert await call("update_app_t", data={"note": "x"}, where={"key": {"eq": 1}}) == 1
+        assert await call("select_app_t", where={"note": {"eq": "x"}}) == [
+            {"key": 1, "n": 7, "state": "open", "note": "x"}
+        ]

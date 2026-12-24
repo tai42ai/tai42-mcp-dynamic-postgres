@@ -133,17 +133,34 @@ def test_insert_ignore_columns_excluded_from_model():
     assert "column_id:" not in input_model
 
 
-def test_insert_default_column_is_optional_in_model():
-    # A column with a DB default is omittable on insert.
+def test_insert_takes_a_null_only_for_a_column_that_may_hold_one():
     tbl = schema(
         table(
             "public.t",
-            [col("id", "int", has_default=True), col("created_at", "Timestamp", has_default=True)],
+            [
+                col("id", "int"),
+                col("at", "Timestamp", has_default=True),
+                col("note", "Optional[str]"),
+                col("held", "Optional[int]", nullable=False),
+            ],
             pk=["id"],
         )
     )
-    code = generated(InsertGen(ignore_columns=[]), tables=tbl, fks=[])
-    assert 'column_created_at: Optional[Timestamp] = Field(default=None, alias="created_at")' in code
+    code = generated(InsertGen(), tables=tbl, fks=[])
+    assert (
+        '    column_id: int = Field(alias="id")\n'
+        '    column_at: Timestamp = Field(default_factory=lambda: None, alias="at")\n'
+        '    column_note: Optional[str] = Field(default_factory=lambda: None, alias="note")\n'
+        '    column_held: int = Field(alias="held")\n'
+    ) in code
+
+
+def test_update_takes_a_null_only_for_a_column_that_may_hold_one():
+    tbl = schema(table("public.t", [col("n", "int"), col("note", "Optional[str]")]))
+    assert (
+        '    column_n: int = Field(default_factory=lambda: None, alias="n")\n'
+        '    column_note: Optional[str] = Field(default_factory=lambda: None, alias="note")\n'
+    ) in generated(UpdateGen(), tables=tbl, fks=[])
 
 
 def test_insert_all_columns_ignored_skips_tool():

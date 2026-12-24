@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 from pydantic import BaseModel, Field, TypeAdapter
@@ -95,6 +95,17 @@ def test_pydantic_model_generation():
     compile(code, "<model>", "exec")
     assert 'column_id: int = Field(alias="id")' in code
     assert 'column_name: Optional[str] = Field(default=None, alias="name")' in code
+
+
+def test_a_column_that_may_be_left_out_has_no_default_in_the_schema():
+    columns = [("id", "int"), ("n", "int"), ("note", "Optional[str]")]
+    name, code = sql_columns_to_pydantic_model("insert", "public.t", columns, omittable={"n", "note"})
+    ns: dict = {"BaseModel": BaseModel, "Field": Field, "Optional": Optional}
+    exec(compile(code, "<model>", "exec"), ns)
+    served = ns[name].model_json_schema()
+    assert served["required"] == ["id"]
+    assert not [column for column, of in served["properties"].items() if "default" in of]
+    assert ns[name](id=1).model_fields_set == {"column_id"}
 
 
 def test_json_scalar_value_validates_against_any_model():

@@ -2,7 +2,15 @@
 
 from typing import List, Optional, Tuple
 
-from tai42_mcp_dynamic_postgres.gen.builders.base_gen import TOOL_IMPORTS, Chunk, TableGen, column_values_source, names
+from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
+    TOOL_IMPORTS,
+    Chunk,
+    TableGen,
+    column_values_source,
+    names,
+    strip_optional,
+    written_columns,
+)
 from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, TableInfo
 
@@ -35,12 +43,6 @@ async def {func_name}(params: List[{model_name}], raise_on_conflict: bool = True
 '''
 
 
-def _strip_optional(annotation: str) -> str:
-    if annotation.startswith("Optional[") and annotation.endswith("]"):
-        return annotation[len("Optional[") : -1]
-    return annotation
-
-
 def _is_filled_id(col: ColumnInfo) -> bool:
     return col.name == "id" and col.has_default
 
@@ -64,7 +66,7 @@ class InsertGen(TableGen):
         if not pk:
             doc = f"Number of rows inserted into the `{table_info.qualified}` table (no primary key to return)."
             return "None", "", "int", doc
-        types = {col.name: _strip_optional(col.python_type) for col in table_info.columns}
+        types = {col.name: strip_optional(col.python_type) for col in table_info.columns}
         missing = [col for col in pk if col not in types]
         if missing:
             # A PK column is always among the introspected columns; a missing
@@ -94,15 +96,14 @@ class InsertGen(TableGen):
 
         # Columns with a default (incl. serial/identity) and nullable columns are
         # omittable, so the database default / NULL applies when not supplied.
-        model_columns: List[Tuple[str, str]] = []
-        for col in insert_columns:
-            typ = col.python_type
-            if (col.has_default or col.nullable) and not typ.startswith("Optional["):
-                typ = f"Optional[{typ}]"
-            model_columns.append((col.name, typ))
+        omittable = names(col for col in insert_columns if col.has_default or col.nullable)
 
         model_name, model_code = sql_columns_to_pydantic_model(
-            self.prefix, table_info.qualified, model_columns, refuse_unknown=True
+            self.prefix,
+            table_info.qualified,
+            written_columns(insert_columns),
+            refuse_unknown=True,
+            omittable=omittable,
         )
         key_model, key_model_code, return_type, return_doc = self._key_model(table_info)
 

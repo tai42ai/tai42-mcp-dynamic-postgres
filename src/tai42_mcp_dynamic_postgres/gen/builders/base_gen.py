@@ -35,6 +35,18 @@ def column_values_source(columns: Iterable[Tuple[str, ColumnInfo]]) -> str:
     return "{" + ", ".join(f"{name!r}: ColumnValue({python_type}{form})" for name, form, python_type in values) + "}"
 
 
+def strip_optional(annotation: str) -> str:
+    """Return ``annotation`` without the ``Optional`` around it."""
+    if annotation.startswith("Optional[") and annotation.endswith("]"):
+        return annotation[len("Optional[") : -1]
+    return annotation
+
+
+def written_columns(columns: Iterable[ColumnInfo]) -> List[Tuple[str, str]]:
+    """Return the name of each of ``columns`` and the type of a value written to it: a null only where it takes one."""
+    return [(col.name, col.python_type if col.nullable else strip_optional(col.python_type)) for col in columns]
+
+
 class BaseGen(ABC):
     """Base for a generator that emits one tool module for a given operation prefix."""
 
