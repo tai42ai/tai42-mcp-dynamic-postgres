@@ -16,8 +16,8 @@ Connect as a dedicated least-privilege role, never a superuser.
 
 Connection and pooling come from environment variables. `PG_DB`, `PG_USER`, and
 `PG_PASSWORD` have no default — a missing one fails at startup rather than
-connecting with a phantom value. An empty variable counts as a missing one, for every
-setting.
+connecting with a phantom value. An empty `PG_*` variable, or an empty `TOOLS_DIR`,
+counts as a missing one.
 
 A variable that is not in the environment is read from a `.env` file in the folder
 the server is started in. No other folder is searched, and other names in the file
@@ -150,9 +150,10 @@ keys: `AND`, `OR`, `NOT`.
 
 A value is written and compared as PostgreSQL reads the text given, the same in `insert`, `update`
 and every filter but `knn`, whose `query` is read as a list of floats before it is sent. So what
-`select` returned goes back as it is. A value is first checked as the type of
-its column: one that is not of the type, such as `5.5` for an `integer`, a number for a date or
-time, or an offset for a `timestamp`, is refused with the name of the field. What PostgreSQL does
+`select` returned goes back as it is, but for a `json[]` or `jsonb[]` of more than one dimension:
+its list is written and compared as an array of one, each inner list a JSON value of it.
+A value is first checked as the type of its column: one that is not of the type, such as `5.5`
+for an `integer`, a number for a date or time, or an offset for a `timestamp`, is refused with the name of the field. What PostgreSQL does
 not read, such as `true` for an `integer`, `"1e400"` for a `real`, a value past a column's range or
 a label an enum lacks, PostgreSQL refuses in its own words.
 
