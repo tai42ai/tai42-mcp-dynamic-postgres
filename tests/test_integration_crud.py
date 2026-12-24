@@ -419,8 +419,8 @@ async def test_knn_filter_runtime(db):
 
 
 async def test_server_starts_and_serves_generated_tools(items):
-    # End-to-end FastMCP v3 startup: generate tools, run the app in-memory
-    # (exercising the lifespan / pool open+close), then list and call a tool.
+    # End-to-end FastMCP v3 startup: generate tools, run the app in-memory,
+    # then list and call a tool.
     from fastmcp import Client
 
     from tai42_mcp_dynamic_postgres.core.app import mcp_app
