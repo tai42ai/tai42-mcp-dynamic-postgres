@@ -115,6 +115,8 @@ def test_a_start_that_fails_closes_the_pool(runner_env, monkeypatch, caplog, ste
     result = CliRunner().invoke(main_mod.main, [])
     assert result.exit_code == 1
     assert "start failed" in caplog.text
+    assert "The server did not start" in caplog.text
+    assert "terminated" not in caplog.text
     assert calls["closed"] == 1
     assert calls["run_async"] is None
 
@@ -137,6 +139,7 @@ def test_a_pool_that_fails_to_close_fails_the_command(runner_env, monkeypatch, c
     assert str(result.exception) == "close failed"
     # The server's own error is still reported.
     assert ("server failed" in caplog.text) is server_fails
+    assert ("Server terminated with an unexpected error" in caplog.text) is server_fails
 
 
 @pytest.mark.usefixtures("interruptible")

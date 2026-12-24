@@ -56,6 +56,7 @@ async def runner(
     if transport == "stdio" and (host != "127.0.0.1" or port != 8000):
         raise click.BadParameter("Host and port should not be set when using 'stdio' transport.")
 
+    failure = "The server did not start"
     try:
         await load_dynamic_tools(
             overwrite=overwrite,
@@ -72,12 +73,13 @@ async def runner(
         async with get_async_connection():
             pass
 
+        failure = "Server terminated with an unexpected error"
         if transport == "stdio":
             await _serve_stdio()
         else:
             await mcp_app.run_async(transport=transport, host=host, port=port)
     except Exception:
-        logging.exception("Server terminated with an unexpected error")
+        logging.exception(failure)
         return 1
     finally:
         # Closes the pool on every path the app lifespan does not: a failed start,
