@@ -28,6 +28,14 @@ def test_the_env_file_of_the_start_folder_is_read(set_settings, tmp_path):
     assert dict(os.environ) == before
 
 
+def test_the_other_names_of_the_env_file_are_ignored(set_settings, tmp_path):
+    (tmp_path / ".env").write_text("HOST=other\nPORT=3000\nPOOL_TIMEOUT=1\nPG_POOL_MAX_SIZE=2\n")
+    set_settings()
+    settings = postgres_settings()
+    assert (settings.host, settings.port) == ("localhost", 5432)
+    assert (settings.pool_timeout, settings.pool_max_size) == (10, 2)
+
+
 @pytest.mark.parametrize("quote", ["", "'", '"'])
 def test_a_value_of_the_env_file_is_read_as_written(set_settings, tmp_path, quote):
     (tmp_path / ".env").write_text(f"PG_PASSWORD={quote}pa${{SS}}w${{PG_DB}}d{quote}\npg_host=from_file\nPG_PORT\n")
