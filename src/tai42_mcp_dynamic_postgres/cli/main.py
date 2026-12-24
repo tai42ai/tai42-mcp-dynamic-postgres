@@ -183,7 +183,7 @@ def main(**options: Any) -> None:
     with asyncio.Runner() as loop:
         try:
             sys.exit(loop.run(_until_terminated(runner(**options))))
-        # The runner is over: the pool is closed, or a second signal broke off the wait before its close.
+        # The pool is closed, or a second signal broke off the wait for that.
         # An orderly exit would wait for the read of stdin.
         except KeyboardInterrupt:
             os._exit(INTERRUPTED)

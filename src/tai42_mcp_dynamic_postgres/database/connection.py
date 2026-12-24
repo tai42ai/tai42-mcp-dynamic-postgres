@@ -83,9 +83,10 @@ async def get_connection_pool() -> AsyncConnectionPool[AsyncConnection[Any]]:
 async def close_connection_pool() -> None:
     """Close the pool, if one was opened, once the database work of every call in flight has ended.
 
-    The server's end cancels each call, whose work then cancels its statement in the database and returns its
-    connection; a database that does not answer the cancel holds the close until it does or until the wait is
-    cancelled. The wait stands before the lock, which a call's work takes to get the pool.
+    A signal that ends the server cancels each call, whose work then cancels its statement in the database and returns
+    its connection; a database that does not answer the cancel holds the close until it does or until the wait is
+    cancelled. A client that closes its input cancels no call: the statements run to their end. The wait stands
+    before the lock, which a call's work takes to get the pool.
     """
     global _pool
     if _running:
