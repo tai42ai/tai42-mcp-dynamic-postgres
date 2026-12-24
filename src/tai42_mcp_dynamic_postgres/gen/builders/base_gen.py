@@ -42,7 +42,7 @@ def may_hold_null(annotation: str) -> bool:
 
 def strip_optional(annotation: str) -> str:
     """Return ``annotation`` without the ``Optional`` around it."""
-    if annotation.startswith("Optional[") and annotation.endswith("]"):
+    if may_hold_null(annotation) and annotation.endswith("]"):
         return annotation[len("Optional[") : -1]
     return annotation
 
