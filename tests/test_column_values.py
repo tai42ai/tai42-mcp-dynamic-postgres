@@ -46,15 +46,17 @@ def test_a_vector_is_bound_as_its_literal():
 
 @pytest.mark.parametrize("wrapper", [Json, Jsonb])
 @pytest.mark.parametrize("value", [{"k": [1, None]}, "1", 0, False, []])
-def test_a_json_value_is_bound_as_json(wrapper, value):
-    bound = ColumnValue(Any, "json").bind(value, wrapper)
+@pytest.mark.parametrize("form", ["json", "jsonb"])
+def test_a_json_value_is_bound_as_json(wrapper, value, form):
+    bound = ColumnValue(Any, form).bind(value, wrapper)
     (item, null) = ColumnValue(List[Any], "json_array").bind([value, None], wrapper)
     assert (type(bound), bound.obj) == (type(item), item.obj) == (wrapper, value)
     assert null is None
 
 
 @pytest.mark.parametrize(
-    ("annotation", "form"), [(int, None), (Any, "json"), (List[Any], "json_array"), (List[float], "vector")]
+    ("annotation", "form"),
+    [(int, None), (Any, "json"), (Any, "jsonb"), (List[Any], "json_array"), (List[float], "vector")],
 )
 def test_none_is_sql_null_in_every_form(annotation, form):
     assert ColumnValue(annotation, form).bind(None) is None

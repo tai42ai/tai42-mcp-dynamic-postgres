@@ -219,6 +219,7 @@ def test_join_resolver_quotes_qualified_names():
         (Any, "json", "::jsonb", {"eq": "1"}, ["1"]),
         (Any, "json", "::jsonb", {"between": [1, {"k": 2}]}, [1, {"k": 2}]),
         (Any, "json", "::jsonb", {"in": [{"k": 1}, "x"]}, [{"k": 1}, "x"]),
+        (Any, "jsonb", "", {"eq": {"k": 1}}, [{"k": 1}]),
         (List[Any], "json_array", "::jsonb[]", {"ne": ["x"]}, [["x"]]),
     ],
 )
@@ -229,14 +230,19 @@ def test_a_value_of_a_json_column_is_compared_as_json(annotation, form, cast, op
     assert [[item.obj for item in p] if isinstance(p, list) else p.obj for p in params] == bound
 
 
-def test_a_json_column_is_null_where_it_is_sql_null_or_holds_a_json_null():
-    # A cast to jsonb fails on a value that it cannot hold.
-    resolver = resolver_from_columns({"meta": ColumnValue(Any, "json"), "tags": ColumnValue(List[Any], "json_array")})
-    for is_null, asked in ((True, "IS NULL"), (False, "IS NOT NULL")):
-        sql, params = render(WhereFilter.model_validate({"meta": {"is_null": is_null}}), resolver)
-        assert (sql, params) == (f"NULLIF(json_typeof(\"meta\"::json), 'null') {asked}", [])
-        sql, _ = render(WhereFilter.model_validate({"tags": {"is_null": is_null}}), resolver)
-        assert sql == f'"tags" {asked}'
+@pytest.mark.parametrize(
+    ("annotation", "form", "asked"),
+    [
+        (Any, "json", "NULLIF(json_typeof(\"c\"), 'null')"),
+        (Any, "jsonb", "NULLIF(jsonb_typeof(\"c\"), 'null')"),
+        (List[Any], "json_array", '"c"'),
+    ],
+)
+def test_a_json_column_is_null_where_it_is_sql_null_or_holds_a_json_null(annotation, form, asked):
+    # A cast to jsonb fails on a value that it cannot hold; one to json writes the whole value out.
+    resolver = resolver_from_columns({"c": ColumnValue(annotation, form)})
+    for is_null, answer in ((True, "IS NULL"), (False, "IS NOT NULL")):
+        assert render(WhereFilter.model_validate({"c": {"is_null": is_null}}), resolver) == (f"{asked} {answer}", [])
 
 
 @pytest.mark.parametrize(

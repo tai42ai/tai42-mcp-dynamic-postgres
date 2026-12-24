@@ -64,7 +64,7 @@ async def test_introspect_assembles_tables_pk_enum_kinds(monkeypatch):
     assert by_name["id"].has_default is True
     assert by_name["id"].nullable is False
     assert by_name["feeling"].python_type == "Optional[Given[str]]"  # enum
-    assert by_name["meta"].form == "json"
+    assert by_name["meta"].form == "jsonb"
     assert by_name["meta"].python_type == "Optional[Given[Any]]"
     assert by_name["tags"].python_type == "Optional[Array[str]]"
     assert by_name["created"].has_default is True

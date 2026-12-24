@@ -84,8 +84,10 @@ def value_form(sql_type: str, is_enum: bool = False) -> Optional[ValueForm]:
     if is_enum:
         return None
     scalar, is_array = _split_array(sql_type)
-    if scalar in _JSON_TYPES:
-        return "json_array" if is_array else "json"
+    if scalar in _JSON_TYPES and is_array:
+        return "json_array"
+    if scalar == "json" or scalar == "jsonb":
+        return scalar
     return "vector" if scalar == "vector" else None
 
 

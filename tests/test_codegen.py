@@ -70,7 +70,7 @@ def test_an_array_of_vectors_raises():
     ("sql_type", "expected"),
     [
         ("json", "json"),
-        ("jsonb", "json"),
+        ("jsonb", "jsonb"),
         ("jsonb[]", "json_array"),
         ("integer", None),
         ("double precision", None),

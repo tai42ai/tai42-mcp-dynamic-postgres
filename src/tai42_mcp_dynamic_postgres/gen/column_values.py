@@ -9,7 +9,7 @@ from pydantic import BaseModel, TypeAdapter
 from tai42_mcp_dynamic_postgres.gen.vector import vector_literal
 
 # What PostgreSQL does not read from the text of the Python value: a JSON value goes as JSON, a vector as its literal.
-ValueForm = Literal["json", "json_array", "vector"]
+ValueForm = Literal["json", "jsonb", "json_array", "vector"]
 
 
 def _json_text(value: Any) -> Any:
@@ -49,7 +49,7 @@ class ColumnValue:
         if value is None:
             return None
         typed = self._type.validate_python(value)
-        if self.form == "json":
+        if self.form in ("json", "jsonb"):
             return json_wrapper(typed)
         if self.form == "json_array":
             return [None if item is None else json_wrapper(item) for item in typed]
