@@ -59,7 +59,7 @@ test-integration = [
 Homepage = "https://tai42.ai"
 Repository = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres"
 Issues = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres/issues"
-Changelog = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres/releases"
 
 [project.entry-points.console_scripts]
 tai42-mcp-dynamic-postgres = "tai42_mcp_dynamic_postgres.cli.main:main"

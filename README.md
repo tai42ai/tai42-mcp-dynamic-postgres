@@ -1,7 +1,7 @@
 # tai42-mcp-dynamic-postgres
 
 [![CI](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/actions/workflows/ci.yml/badge.svg)](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/actions/workflows/ci.yml)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/LICENSE)
 
 Schema-driven generator for **safe, scoped PostgreSQL DML tools** in
 [FastMCP](https://github.com/jlowin/fastmcp) agent systems.
@@ -37,9 +37,9 @@ operations you grant that role.
 > The generated tool layer controls *which operations exist*; the PostgreSQL
 > role you connect as controls *what those operations can physically do*.
 > **Connect as a dedicated least-privilege role, never a superuser.**
-> Read [SECURITY.md](SECURITY.md) before deploying.
+> Read [SECURITY.md](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/SECURITY.md) before deploying.
 
-Highlights, in full detail in [SECURITY.md](SECURITY.md):
+Highlights, in full detail in [SECURITY.md](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/SECURITY.md):
 
 - Filter/order field names are validated against real columns and emitted only
   as quoted identifiers; values are always bound parameters. There is no path
@@ -75,11 +75,11 @@ Full reference — every connection and pooling variable, the CLI scoping flags,
 stdio and HTTP transport wiring, the generated-tool surface, `WhereFilter`
 filtering, and pgvector search — lives on the plugin's
 [documentation page](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/src/tai42_mcp_dynamic_postgres/docs/index.mdx).
-See also [SECURITY.md](SECURITY.md) before deploying.
+See also [SECURITY.md](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/SECURITY.md) before deploying.
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, the set-up and the checks to run.
+See [CONTRIBUTING.md](https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/CONTRIBUTING.md) for the layout, the set-up and the checks to run.
 
 ## License
 
