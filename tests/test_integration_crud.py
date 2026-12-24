@@ -393,7 +393,7 @@ async def test_select_joined_runtime(db):
         (["public", "books", "title"], "public_books_title"),
     ]
     from_parts = ["public", "authors"]
-    joins = [(["public", "books"], [(["public", "authors", "id"], ["public", "books", "author_id"])])]
+    joins = [(["public", "books"], [[(["public", "authors", "id"], ["public", "books", "author_id"])]])]
 
     rows = await select_joined_tmpl(
         select_items,
@@ -497,6 +497,41 @@ async def test_two_tables_that_refer_to_each_other_are_joined_on_the_first_key_b
         async with served(select_joined=[group]) as call:
             tool = call.tools[f"select_joined_app_{'_'.join(name.removeprefix('app.') for name in group)}"]
             assert f"Joined on: {joined_on}." in tool.description
+
+
+@pytest.mark.usefixtures("db")
+async def test_a_joined_table_is_joined_on_its_key_with_every_table_before_it():
+    await run_sql(
+        "DROP SCHEMA IF EXISTS app CASCADE",
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.account (id int PRIMARY KEY)",
+        "CREATE TABLE app.event (id int PRIMARY KEY, account_id int REFERENCES app.account)",
+        "CREATE TABLE app.alert (id int PRIMARY KEY, account_id int REFERENCES app.account,"
+        " event_id int REFERENCES app.event)",
+        "INSERT INTO app.account VALUES (1), (2), (3)",
+        "INSERT INTO app.event VALUES (10, 1), (11, 1), (30, 3)",
+        "INSERT INTO app.alert VALUES (100, 1, 10), (101, 1, 11), (102, 2, NULL)",
+    )
+    tables = {name: f"app.{name}" for name in ("account", "event", "alert")}
+    # A row whose event or alert is not there keeps what its other tables hold.
+    for names, joined_on, expected in (
+        (
+            ["account", "event", "alert"],
+            "app.alert.account_id = app.account.id and app.alert.event_id = app.event.id",
+            [(1, 10, 100), (1, 11, 101), (2, None, 102), (3, 30, None)],
+        ),
+        (
+            ["event", "alert", "account"],
+            "app.event.account_id = app.account.id and app.alert.account_id = app.account.id",
+            [(10, 100, 1), (11, 101, 1), (30, None, 3)],
+        ),
+    ):
+        async with served(select_joined=[[tables[name] for name in names]]) as call:
+            tool = f"select_joined_app_{'_'.join(names)}"
+            assert f", {joined_on}." in call.tools[tool].description
+            fields = [f"app_{name}_id" for name in names]
+            rows = await call(tool, order_by=[{"field": field} for field in fields])
+            assert [tuple(row[field] for field in fields) for row in rows] == expected
 
 
 @pytest.mark.usefixtures("db")

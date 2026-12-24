@@ -7,5 +7,7 @@ SelectItem = Tuple[List[str], str]
 # A single join predicate as (left_identifier_parts, right_identifier_parts),
 # e.g. (["public", "users", "org_id"], ["public", "orgs", "id"]).
 JoinCondition = Tuple[List[str], List[str]]
-# A join step as (join_table_parts, [conditions...]).
-JoinStep = Tuple[List[str], List[JoinCondition]]
+# The predicates of one foreign key.
+JoinKey = List[JoinCondition]
+# A join step as (join_table_parts, [keys...]), a key per table before it that one relates it to.
+JoinStep = Tuple[List[str], List[JoinKey]]

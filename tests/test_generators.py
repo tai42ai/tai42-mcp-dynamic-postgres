@@ -310,7 +310,7 @@ def test_join_embeds_structured_condition_not_raw_sql():
     code = generated(SelectJoinedGen([["public.users", "public.orgs"]]))
     # No raw f-string JOIN SQL; the identifier parts are embedded as data.
     assert "LEFT JOIN public.orgs ON" not in code
-    assert_joins(code, (["public", "orgs"], [(["public", "users", "org_id"], ["public", "orgs", "id"])]))
+    assert_joins(code, (["public", "orgs"], [[(["public", "users", "org_id"], ["public", "orgs", "id"])]]))
 
 
 def test_composite_foreign_key_join():
@@ -321,7 +321,7 @@ def test_composite_foreign_key_join():
     fks = [("public.a", ["k1", "k2"], "public.b", ["k1", "k2"])]
     code = generated(SelectJoinedGen([["public.a", "public.b"]]), tables=tables, fks=fks)
     pairs = [(["public", "a", key], ["public", "b", key]) for key in ("k1", "k2")]
-    assert_joins(code, (["public", "b"], pairs))
+    assert_joins(code, (["public", "b"], [pairs]))
 
 
 def test_a_join_says_its_key_and_the_start_warns_of_another_one(caplog):
@@ -356,7 +356,7 @@ def test_join_reverse_fk_direction():
         table("public.orgs", [col("id", "int", has_default=True), col("owner_id", "Optional[int]")], pk=["id"]),
     )
     code = generated(SelectJoinedGen([["public.users", "public.orgs"]]), tables=tables, fks=fks)
-    assert_joins(code, (["public", "orgs"], [(["public", "orgs", "owner_id"], ["public", "users", "id"])]))
+    assert_joins(code, (["public", "orgs"], [[(["public", "orgs", "owner_id"], ["public", "users", "id"])]]))
 
 
 def test_join_three_tables():
@@ -372,8 +372,8 @@ def test_join_three_tables():
     code = generated(SelectJoinedGen([["public.a", "public.b", "public.c"]]), tables=tables, fks=fks)
     assert_joins(
         code,
-        (["public", "b"], [(["public", "b", "a_id"], ["public", "a", "id"])]),
-        (["public", "c"], [(["public", "c", "b_id"], ["public", "b", "id"])]),
+        (["public", "b"], [[(["public", "b", "a_id"], ["public", "a", "id"])]]),
+        (["public", "c"], [[(["public", "c", "b_id"], ["public", "b", "id"])]]),
     )
 
 

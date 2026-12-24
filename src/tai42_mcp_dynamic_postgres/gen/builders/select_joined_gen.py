@@ -5,7 +5,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk, column_values_source
 from tai42_mcp_dynamic_postgres.gen.builders.select_text import SELECT_SIGNATURE, select_imports
-from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinStep, SelectItem
+from tai42_mcp_dynamic_postgres.gen.joins import JoinKey, JoinStep, SelectItem
 from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
 
@@ -44,9 +44,9 @@ _TOOL_TEMPLATE = (
 )
 
 
-def _described(conditions: List[JoinCondition]) -> str:
+def _described(key: JoinKey) -> str:
     """Return a join predicate as text."""
-    return " and ".join(f"{'.'.join(left)} = {'.'.join(right)}" for left, right in conditions)
+    return " and ".join(f"{'.'.join(left)} = {'.'.join(right)}" for left, right in key)
 
 
 class SelectJoinedGen(BaseGen):
@@ -85,7 +85,7 @@ class SelectJoinedGen(BaseGen):
         table_names = "_".join(tables[g].name for g in group)
         return f"{schema_name}_{table_names}"
 
-    def join_conditions(self, table_a: str, table_b: str, fks: List[ForeignKey]) -> List[List[JoinCondition]]:
+    def join_conditions(self, table_a: str, table_b: str, fks: List[ForeignKey]) -> List[JoinKey]:
         """Return the join predicate of each foreign key between two tables, in either direction."""
         return [
             [([*table.split("."), col], [*ref_table.split("."), ref]) for col, ref in zip(cols, ref_cols, strict=True)]
@@ -94,30 +94,31 @@ class SelectJoinedGen(BaseGen):
         ]
 
     def _build_join_steps(self, group: List[str], fks: List[ForeignKey]) -> List[JoinStep]:
-        """Order the joins, binding each table to the first previously-joined one a foreign key relates it to.
+        """Order the joins, binding each table to every previously-joined one a foreign key relates it to.
 
-        Of several keys between the two the first by constraint name is used; the
-        others are named in a warning.
+        Of several keys between two tables the first by constraint name is used;
+        the others are named in a warning.
         """
         joins: List[JoinStep] = []
         for position, t in enumerate(group[1:], start=1):
             joined = group[:position]
-            found = next(filter(None, (self.join_conditions(prev, t, fks) for prev in joined)), None)
-            if not found:
+            related = [found for prev in joined if (found := self.join_conditions(prev, t, fks))]
+            if not related:
                 raise ValueError(
                     f"No foreign key relationship found to join {t} with any of {joined}: there is none, or the "
                     "connected role (PG_USER) may not SELECT every column of it in both tables."
                 )
-            used, *others = found
-            if others:
-                _logger.warning(
-                    "The joined select over %s joins %s on %s; it does not use the other foreign key between them: %s",
-                    ", ".join(group),
-                    t,
-                    _described(used),
-                    "; ".join(_described(other) for other in others),
-                )
-            joins.append((t.split("."), used))
+            for used, *others in related:
+                if others:
+                    _logger.warning(
+                        "The joined select over %s joins %s on %s; it does not use the other foreign key between "
+                        "them: %s",
+                        ", ".join(group),
+                        t,
+                        _described(used),
+                        "; ".join(_described(other) for other in others),
+                    )
+            joins.append((t.split("."), [found[0] for found in related]))
         return joins
 
     def _collect_join_columns(
@@ -176,7 +177,7 @@ class SelectJoinedGen(BaseGen):
             func_name=self.func_name(joined_group),
             model_name=model_name,
             tables_str=", ".join(group),
-            conditions_str=", ".join(_described(conditions) for _, conditions in joins),
+            conditions_str=", ".join(" and ".join(_described(key) for key in keys) for _, keys in joins),
             select_items=repr(select_items),
             columns=column_values_source(columns),
             from_parts=repr(from_parts),

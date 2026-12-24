@@ -51,7 +51,7 @@ The flags decide which tools are generated and how permissive they are.
 | `--overwrite / --no-overwrite` | on | Regenerate tool files on startup so they track the schema; `--no-overwrite` reuses the files an earlier start with the same version, database, role and flags wrote. |
 | `--readonly` | off | Generate only `select`/`select_joined` tools — no insert, update, or delete. |
 | `--allow-unfiltered` | off | Allow `update`/`delete` to run without a `WHERE` filter (affects every row). Off means unfiltered writes raise. |
-| `--select-joined public.a,public.b` | — | Generate a joined select over the given tables, each named with its schema (repeatable). They are joined on their foreign keys; where two tables have more than one between them, the first by constraint name is used, the tool's description says which columns it joins on, and the start logs a warning. |
+| `--select-joined public.a,public.b` | — | Generate a joined select over the given tables, each named with its schema (repeatable). They are joined on their foreign keys, each table with every table before it that a key relates it to and that has a row there; where two tables have more than one between them, the first by constraint name is used, the tool's description says which columns it joins on, and the start logs a warning. |
 | `--ignore-insert-column` | `id`, where the database fills it | Column to exclude from insert inputs (repeatable). Given, it replaces the default. |
 | `--ignore-update-column` | `id` | Column to exclude from update inputs (repeatable). Given, it replaces the default. |
 | `--ignore-select-column` | — | Column to exclude from select output models (repeatable). |

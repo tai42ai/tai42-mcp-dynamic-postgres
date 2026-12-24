@@ -412,7 +412,7 @@ async def test_select_joined_exact_sql_from_identifier_parts(capture):
         (["public", "orgs", "title"], "public_orgs_title"),
     ]
     from_parts = ["public", "users"]
-    joins = [(["public", "orgs"], [(["public", "users", "org_id"], ["public", "orgs", "id"])])]
+    joins = [(["public", "orgs"], [[(["public", "users", "org_id"], ["public", "orgs", "id"])]])]
 
     rows = await select_joined_tmpl(
         select_items,

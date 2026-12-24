@@ -6,8 +6,30 @@ from psycopg import sql
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues
 from tai42_mcp_dynamic_postgres.gen.filters.builder import resolver_from_select_items
-from tai42_mcp_dynamic_postgres.gen.joins import JoinStep, SelectItem
+from tai42_mcp_dynamic_postgres.gen.joins import JoinKey, JoinStep, SelectItem
 from tai42_mcp_dynamic_postgres.gen.templates.select_runner import RowArguments, run_select
+
+
+def _key_sql(key: JoinKey) -> sql.Composed:
+    """Return the predicate of one foreign key."""
+    return sql.SQL(" AND ").join(
+        sql.SQL("{} = {}").format(sql.Identifier(*left), sql.Identifier(*right)) for left, right in key
+    )
+
+
+def _joined_on(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
+    """Return what the table of ``table_parts`` is joined on: its first key, and each other one.
+
+    Another key does not count in a row where the earlier table's columns of it are null: that table has no row
+    there, and the joined one would be lost with it.
+    """
+    first, *others = keys
+    on_sql = _key_sql(first)
+    for key in others:
+        earlier = [right if left[:-1] == table_parts else left for left, right in key]
+        absent = sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(*column)) for column in earlier)
+        on_sql += sql.SQL(" AND ({} OR {})").format(_key_sql(key), absent)
+    return on_sql
 
 
 async def select_joined_tmpl(
@@ -32,11 +54,8 @@ async def select_joined_tmpl(
     # and mixed-case identifiers produce valid SQL.
     select_sql = sql.SQL("SELECT ") + sql.SQL(", ").join(sql.Identifier(*parts) for parts, _ in select_items)
     query: sql.Composed = select_sql + sql.SQL(" FROM {}").format(sql.Identifier(*from_parts))
-    for table_parts, conditions in joins:
-        on_sql = sql.SQL(" AND ").join(
-            sql.SQL("{} = {}").format(sql.Identifier(*left), sql.Identifier(*right)) for left, right in conditions
-        )
-        query += sql.SQL(" LEFT JOIN {} ON ").format(sql.Identifier(*table_parts)) + on_sql
+    for table_parts, keys in joins:
+        query += sql.SQL(" LEFT JOIN {} ON {}").format(sql.Identifier(*table_parts), _joined_on(table_parts, keys))
 
     fields = [alias for _, alias in select_items]
     return await run_select(query, fields, resolver_from_select_items(select_items, columns), *rows)
