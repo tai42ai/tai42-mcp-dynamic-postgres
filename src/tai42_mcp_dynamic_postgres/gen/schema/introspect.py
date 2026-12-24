@@ -111,9 +111,19 @@ def _require_safe_identifier(kind: str, name: str, owner: str = "") -> None:
 # be omitted on insert. is_enum speaks of the elements where the type is an array.
 # A type is named without its modifier, which may stand anywhere in the name: numeric(10,2),
 # timestamp(3) with time zone, interval hour to minute.
-# never_null speaks of the values stored: a NOT NULL constraint that is not validated
-# refuses a null written and leaves those that stand.
+# never_null speaks of the values a SELECT reads, those of the tables that inherit from
+# this one among them: each may hold a null where its own column is not NOT NULL, or
+# where the constraint is not validated, which leaves the nulls that stand.
 _COLUMN_QUERY = """
+    WITH RECURSIVE may_be_null AS (
+        SELECT held.attrelid AS relid, held.attname
+        FROM pg_attribute held
+            LEFT JOIN pg_constraint con ON con.conrelid = held.attrelid AND con.contype = 'n'
+                AND con.conkey = ARRAY[held.attnum] AND NOT con.convalidated
+        WHERE held.attnum > 0 AND (NOT held.attnotnull OR con.oid IS NOT NULL)
+        UNION
+        SELECT inhparent, attname FROM may_be_null JOIN pg_inherits ON inhrelid = relid
+    )
     SELECT n.nspname AS schema,
            c.relname AS table,
            c.relkind AS kind,
@@ -122,11 +132,7 @@ _COLUMN_QUERY = """
            pg_catalog.format_type(a.atttypid, NULL) AS type,
            COALESCE(element.typtype, t.typtype) = 'e' AS is_enum,
            a.attnotnull AS notnull,
-           a.attnotnull AND NOT EXISTS (
-               SELECT FROM pg_constraint con
-               WHERE con.conrelid = c.oid AND con.contype = 'n' AND con.conkey = ARRAY[a.attnum]
-                 AND NOT con.convalidated
-           ) AS never_null,
+           may_be_null.relid IS NULL AS never_null,
            (a.atthasdef OR a.attidentity <> '') AS has_default,
            has_column_privilege(c.oid, a.attnum, 'SELECT') AS readable,
            own.writable AND has_column_privilege(c.oid, a.attnum, 'INSERT') AS insertable,
@@ -136,6 +142,7 @@ _COLUMN_QUERY = """
         JOIN pg_attribute a ON a.attrelid = c.oid
         JOIN pg_type t ON t.oid = a.atttypid
         LEFT JOIN pg_type element ON element.typarray = t.oid
+        LEFT JOIN may_be_null ON may_be_null.relid = c.oid AND may_be_null.attname = a.attname
         CROSS JOIN LATERAL (SELECT a.attgenerated = '' AND a.attidentity <> 'a' AS writable) own
     WHERE c.relkind IN ('r', 'p', 'v', 'm')
       AND c.relpersistence <> 't'

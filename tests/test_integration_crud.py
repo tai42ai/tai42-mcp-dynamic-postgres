@@ -517,3 +517,40 @@ async def test_a_column_whose_not_null_is_not_validated_is_read_with_its_nulls_a
     async with served() as call:
         columns = call.tools["select_app_t"].outputSchema["properties"]["result"]["items"]["properties"]
         assert "null" not in str(columns["n"])
+
+
+@pytest.mark.usefixtures("db")
+async def test_a_column_is_never_null_only_where_every_table_read_through_its_own_has_it_so():
+    await run_sql(
+        "DROP SCHEMA IF EXISTS app CASCADE",
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.top (key int NOT NULL, n int)",
+        "CREATE TABLE app.middle () INHERITS (app.top)",
+        # Its columns stand in another order than those of the tables above it.
+        "CREATE TABLE app.leaf (n int, key int NOT NULL)",
+        "ALTER TABLE app.leaf INHERIT app.middle",
+        "ALTER TABLE ONLY app.top ALTER n SET NOT NULL",
+        "ALTER TABLE ONLY app.middle ALTER n SET NOT NULL",
+        "INSERT INTO app.top VALUES (1, 1)",
+        "INSERT INTO app.leaf (key) VALUES (2)",
+        "CREATE TABLE app.parted (key int NOT NULL, n int NOT NULL) PARTITION BY RANGE (key)",
+        "CREATE TABLE app.half PARTITION OF app.parted FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (key)",
+        "CREATE TABLE app.quarter PARTITION OF app.half FOR VALUES FROM (0) TO (5)",
+        "INSERT INTO app.parted VALUES (1, 1)",
+    )
+    async with served() as call:
+
+        def may_be_null(table):
+            columns = call.tools[f"select_app_{table}"].outputSchema["properties"]["result"]["items"]["properties"]
+            return [name for name, column in columns.items() if "null" in str(column)]
+
+        for table in ("top", "middle", "leaf"):
+            assert may_be_null(table) == ["n"], table
+        for table in ("parted", "half", "quarter"):
+            assert may_be_null(table) == [], table
+            assert await call(f"select_app_{table}") == [{"key": 1, "n": 1}]
+        rows = [{"key": 1, "n": 1}, {"key": 2, "n": None}]
+        assert await call("select_app_top", order_by=[{"field": "key"}]) == rows
+        assert await call("select_app_middle") == rows[1:]
+        with pytest.raises(ToolError, match=r"params\.0\.n\n +Input should be a valid integer"):
+            await call("insert_app_top", params=[{"key": 3, "n": None}])
