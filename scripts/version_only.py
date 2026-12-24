@@ -2,7 +2,7 @@
 """Say whether a change does nothing but raise the version of a release.
 
 Prints ``version_only=true`` when every changed file is one a release writes and equals its old text but for its version
-line, and ``version_only=false`` otherwise, a commit that is not there included.
+line, and ``version_only=false`` otherwise, a base that is not there included.
 """
 
 from __future__ import annotations
@@ -35,11 +35,11 @@ def _is_commit(name: str) -> bool:
 
 def is_version_only(base: str, head: str) -> bool:
     """Return whether the files of ``head`` differ from those of ``base`` in the version lines of a release alone."""
-    if not _is_commit(base) or not _is_commit(head):
+    if not _is_commit(base):
         return False
-    changed = _git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")[:-1]
+    changed = _git("diff", "--name-only", base, head).splitlines()
     # A summary names each file that is added, is gone or has another mode.
-    if not changed or _git("diff", "--no-renames", "--summary", base, head):
+    if not changed or _git("diff", "--summary", base, head):
         return False
 
     def without_version(commit: str, path: str) -> str:

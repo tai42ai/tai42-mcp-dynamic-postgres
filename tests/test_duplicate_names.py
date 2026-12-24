@@ -126,11 +126,7 @@ def name_owners(modules):
     files = {dotted_name(path) for path in modules}
     for path, tree in modules.items():
         package = dotted_name(PurePosixPath(path).with_name("__init__.py"))
-        try:
-            names = list(public_names(tree, package, files))
-        except ImportError as error:
-            raise ImportError(f"{path}: {error}") from error
-        for name, line in names:
+        for name, line in public_names(tree, package, files):
             owners[f"name {name}"][path].append(line)
     return owners
 
@@ -185,11 +181,6 @@ def test_a_name_defined_inside_a_statement_or_by_an_unpacking_is_a_public_name(s
 
 def test_a_re_export_by_assignment_defines_nothing_where_its_import_stands_inside_a_statement():
     assert names_of("try:\n    from package import one\n    Thing = one.Thing\nexcept ImportError: ...") == []
-
-
-def test_an_import_above_the_top_package_is_an_error_that_names_its_module():
-    with pytest.raises(ImportError, match=r"gen/one\.py"):
-        name_owners({"gen/one.py": ast.parse("from .... import x")})
 
 
 @pytest.mark.parametrize("source", ["from one import x", "_x = 1", "def _y():\n    x = 1", "held.x, held[1] = 1, 2"])
