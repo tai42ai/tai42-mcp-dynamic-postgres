@@ -88,8 +88,13 @@ type _OrText[T, Text] = Annotated[
     Field(union_mode="left_to_right"),
 ]
 type Date = _OrText[datetime.date, Annotated[str, Field(pattern=rf"^({_far('')})$")]]
+# The formats of JSON Schema for a time ask for an offset, so a type without one tells its pattern.
 type Timestamp = _OrText[
-    Annotated[datetime.datetime, AfterValidator(_without_zone)],
+    Annotated[
+        datetime.datetime,
+        AfterValidator(_without_zone),
+        WithJsonSchema({"type": "string", "pattern": rf"^\d{{4}}-\d\d-\d\d[T ]{_CLOCK}$"}),
+    ],
     Annotated[str, Field(pattern=rf"^({_far(f'( {_CLOCK})?')})$")],
 ]
 type Timestamptz = _OrText[
@@ -97,7 +102,12 @@ type Timestamptz = _OrText[
     Annotated[str, Field(pattern=rf"^({_far(f'( {_CLOCK}{_OFFSET})?')}|\d{{4}}-\d\d-\d\d {_LONG_OFFSET_CLOCK})$")],
 ]
 type Time = _OrText[
-    Annotated[datetime.time, AfterValidator(_without_zone)], Annotated[str, Field(pattern="^24:00:00$")]
+    Annotated[
+        datetime.time,
+        AfterValidator(_without_zone),
+        WithJsonSchema({"type": "string", "pattern": rf"^{_CLOCK}$"}),
+    ],
+    Annotated[str, Field(pattern="^24:00:00$")],
 ]
 type Timetz = _OrText[datetime.time, Annotated[str, Field(pattern=rf"^(24:00:00{_OFFSET}|{_LONG_OFFSET_CLOCK})$")]]
 

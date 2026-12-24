@@ -1,6 +1,7 @@
 """Unit tests for the types of the generated row models: what they take, and what they give as JSON."""
 
 import datetime
+import re
 import uuid
 from decimal import Decimal
 
@@ -161,3 +162,30 @@ def test_the_input_schema_of_a_number_says_every_value_it_takes():
 def test_a_number_json_has_none_for_is_given_by_its_name():
     numbers = [1.5, float("nan"), float("inf"), float("-inf")]
     assert TypeAdapter(list[Real]).dump_json(numbers) == b'[1.5,"NaN","Infinity","-Infinity"]'
+
+
+@pytest.mark.parametrize(
+    ("column_type", "value"),
+    [
+        (Timestamp, "2024-01-02T03:04:05"),
+        (Timestamp, "2024-01-02T03:04:05.123456"),
+        (Timestamp, "infinity"),
+        (Time, "03:04:05"),
+        (Time, "03:04:05.123456"),
+        (Time, "24:00:00"),
+    ],
+)
+@pytest.mark.parametrize("mode", ["validation", "serialization"])
+def test_the_schema_of_a_column_without_a_time_zone_is_what_it_takes_and_gives(column_type, value, mode):
+    # The formats of JSON Schema for a time ask for an offset, which the column refuses.
+    options = TypeAdapter(column_type).json_schema(mode=mode)["anyOf"]
+    assert [set(option) for option in options] == [{"type", "pattern"}] * 2
+
+    def told(text):
+        return any(re.search(option["pattern"], text) for option in options)
+
+    adapter = TypeAdapter(column_type)
+    assert told(adapter.dump_python(adapter.validate_python(value), mode="json"))
+    assert told(value)
+    assert not told(value + "Z")
+    assert not told(value + "+05:00")
