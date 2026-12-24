@@ -91,7 +91,7 @@ class TableGen(BaseGen):
     """Base for generators that emit one tool per table."""
 
     def tool_chunks(self, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> Iterable[Chunk]:
-        """Yield one chunk per table the role may run this operation on."""
+        """Yield one chunk per table that ``generate_tool`` does not skip."""
         for table_info in tables.values():
             chunk = self.generate_tool(table_info)
             if chunk is not None:

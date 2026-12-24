@@ -40,7 +40,10 @@ async def {func_name}(where: Optional[WhereFilter] = None) -> int:
 
 
 class DeleteGen(TableGen):
-    """Emits a ``delete`` tool per writable table."""
+    """Emits a ``delete`` tool per table the role may delete from.
+
+    One it may read no column of, to filter by, has a tool only where unfiltered deletes are allowed.
+    """
 
     def __init__(self, allow_unfiltered: bool = False) -> None:
         """Configure the generator, optionally allowing deletes with no WHERE filter."""
