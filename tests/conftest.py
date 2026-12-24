@@ -60,11 +60,11 @@ def resolver():
 
 
 @pytest.fixture(scope="module")
-def pg_dsn():
-    """The conninfo of a PostgreSQL of the test module's own, in Docker, with pgvector."""
+def pg_dsn(request):
+    """The conninfo of a PostgreSQL of the test module's own, in Docker, with pgvector; a test may name the image."""
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as pg:
+    with PostgresContainer(getattr(request, "param", "pgvector/pgvector:pg16")) as pg:
         yield (
             f"host={pg.get_container_host_ip()} "
             f"port={pg.get_exposed_port(5432)} "
