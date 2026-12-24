@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from tai42_mcp_dynamic_postgres.gen.folder import write_whole
+from tai42_mcp_dynamic_postgres.gen.schema.codegen import strip_optional
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
 
 # The imports every generated module starts with; each generator adds its own below them.
@@ -33,18 +34,6 @@ def column_values_source(columns: Iterable[Tuple[str, ColumnInfo]]) -> str:
     """Return the source of the mapping that gives a runtime helper each of the named ``columns``."""
     values = ((name, f", {col.form!r}" if col.form else "", col.python_type) for name, col in columns)
     return "{" + ", ".join(f"{name!r}: ColumnValue({python_type}{form})" for name, form, python_type in values) + "}"
-
-
-def may_hold_null(annotation: str) -> bool:
-    """Whether a column read as ``annotation`` may hold a null."""
-    return annotation.startswith("Optional[")
-
-
-def strip_optional(annotation: str) -> str:
-    """Return ``annotation`` without the ``Optional`` around it."""
-    if may_hold_null(annotation):
-        return annotation[len("Optional[") : -1]
-    return annotation
 
 
 def written_columns(columns: Iterable[ColumnInfo]) -> List[Tuple[str, str]]:

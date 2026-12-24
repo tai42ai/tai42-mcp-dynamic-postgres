@@ -48,11 +48,31 @@ _NO_ARRAY: FrozenSet[str] = frozenset({"vector"})
 
 _JSON_TYPES: FrozenSet[str] = frozenset({"json", "jsonb"})
 
+# What opens the annotation of a column that may hold a null; a bracket closes it.
+_OPTIONAL = "Optional["
+
 
 def _split_array(sql_type: str) -> Tuple[str, bool]:
     """Return the type, or the element type of an array, in lower case, and whether it is an array."""
     sql_type = sql_type.lower().strip()
     return sql_type.removesuffix("[]"), sql_type.endswith("[]")
+
+
+def optional(annotation: str) -> str:
+    """Return ``annotation`` as that of a column that may hold a null."""
+    return f"{_OPTIONAL}{annotation}]"
+
+
+def may_hold_null(annotation: str) -> bool:
+    """Whether a column read as ``annotation`` may hold a null."""
+    return annotation.startswith(_OPTIONAL)
+
+
+def strip_optional(annotation: str) -> str:
+    """Return ``annotation`` without the ``Optional`` around it."""
+    if may_hold_null(annotation):
+        return annotation[len(_OPTIONAL) : -1]
+    return annotation
 
 
 def sql_type_to_python_type(sql_type: str, nullable: bool, is_enum: bool = False) -> str:
@@ -73,7 +93,7 @@ def sql_type_to_python_type(sql_type: str, nullable: bool, is_enum: bool = False
         py_type = "List[Any]"
     else:
         py_type = f"Array[{py_type}]"
-    return f"Optional[{py_type}]" if nullable else py_type
+    return optional(py_type) if nullable else py_type
 
 
 def value_form(sql_type: str, is_enum: bool = False) -> Optional[ValueForm]:
@@ -123,7 +143,7 @@ def sql_columns_to_pydantic_model(
         if col in omittable:
             default = "default_factory=lambda: None, "
         else:
-            default = "default=None, " if typ.startswith("Optional[") else ""
+            default = "default=None, " if may_hold_null(typ) else ""
         return f'    {field_name(col)}: {typ} = Field({default}alias="{col}")'
 
     config = '"serialize_by_alias": True' + (', "extra": "forbid"' if refuse_unknown else "")

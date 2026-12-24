@@ -3,6 +3,7 @@
 from typing import Dict, Iterable, List, Sequence, Tuple
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ValueForm
+from tai42_mcp_dynamic_postgres.gen.schema.codegen import may_hold_null
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
 
 
@@ -19,7 +20,7 @@ def col(
     updatable: bool = True,
 ) -> ColumnInfo:
     if nullable is None:
-        nullable = python_type.startswith("Optional[")
+        nullable = may_hold_null(python_type)
     return ColumnInfo(
         name=name,
         python_type=python_type,

@@ -8,10 +8,9 @@ from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
     TableGen,
     column_values_source,
     names,
-    strip_optional,
     written_columns,
 )
-from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
+from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model, strip_optional
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, TableInfo
 
 _FUNC_PREFIX = "insert"

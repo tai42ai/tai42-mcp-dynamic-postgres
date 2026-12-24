@@ -3,10 +3,10 @@
 import logging
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk, column_values_source, may_hold_null
+from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen, Chunk, column_values_source
 from tai42_mcp_dynamic_postgres.gen.builders.select_text import SELECT_SIGNATURE, select_imports
 from tai42_mcp_dynamic_postgres.gen.joins import JoinCondition, JoinKey, JoinStep, SelectItem, own_and_earlier
-from tai42_mcp_dynamic_postgres.gen.schema.codegen import sql_columns_to_pydantic_model
+from tai42_mcp_dynamic_postgres.gen.schema.codegen import may_hold_null, optional, sql_columns_to_pydantic_model
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import ColumnInfo, ForeignKey, TableInfo
 
 _logger = logging.getLogger(__name__)
@@ -160,7 +160,7 @@ class SelectJoinedGen(BaseGen):
                 select_items.append(([*parts, col.name], alias))
                 typ = col.python_type
                 if t != base_table and not may_hold_null(typ):
-                    typ = f"Optional[{typ}]"
+                    typ = optional(typ)
                 columns.append((alias, col._replace(python_type=typ)))
         return select_items, columns
 
