@@ -2,7 +2,7 @@ import os
 import signal
 
 import pytest
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
 
@@ -65,12 +65,12 @@ def pg_dsn(request):
     from testcontainers.postgres import PostgresContainer
 
     with PostgresContainer(getattr(request, "param", "pgvector/pgvector:pg16")) as pg:
-        yield (
-            f"host={pg.get_container_host_ip()} "
-            f"port={pg.get_exposed_port(5432)} "
-            f"dbname={pg.dbname} "
-            f"user={pg.username} "
-            f"password={pg.password}"
+        yield make_conninfo(
+            host=pg.get_container_host_ip(),
+            port=pg.get_exposed_port(5432),
+            dbname=pg.dbname,
+            user=pg.username,
+            password=pg.password,
         )
 
 

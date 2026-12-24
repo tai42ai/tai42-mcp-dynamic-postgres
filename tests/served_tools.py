@@ -23,12 +23,13 @@ async def run_sql(*statements):
 @asynccontextmanager
 async def database_set(name, *values):
     """Have every new connection to the database start with the setting ``name`` at ``values``."""
-    database = postgres_settings().db
-    await run_sql(f"ALTER DATABASE {database} SET {name} = {', '.join(f"'{value}'" for value in values)}")
+    database, setting = sql.Identifier(postgres_settings().db), sql.Identifier(name)
+    listed = sql.SQL(", ").join(sql.Literal(value) for value in values)
+    await run_sql(sql.SQL("ALTER DATABASE {} SET {} = {}").format(database, setting, listed))
     try:
         yield
     finally:
-        await run_sql(f"ALTER DATABASE {database} RESET {name}")
+        await run_sql(sql.SQL("ALTER DATABASE {} RESET {}").format(database, setting))
 
 
 async def stored(table="app.t"):
