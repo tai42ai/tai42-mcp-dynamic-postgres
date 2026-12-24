@@ -80,8 +80,21 @@ def test_a_release_is_version_only(commit: Commit) -> None:
         lambda: Path("src/new.py").touch(),
         lambda: Path("pyproject.toml").chmod(0o755),
         lambda: Path("tai-plugin.yml").unlink(),
+        lambda: Path("pyproject.toml").write_text(Path("pyproject.toml").read_text(), newline="\r\n"),
     ],
-    ids=["tool", "class", "dependency", "spec", "locked", "sql", "deleted", "added", "mode", "deleted-release-file"],
+    ids=[
+        "tool",
+        "class",
+        "dependency",
+        "spec",
+        "locked",
+        "sql",
+        "deleted",
+        "added",
+        "mode",
+        "deleted-release-file",
+        "line-ends",
+    ],
 )
 def test_any_other_change_is_not(commit: Commit, change: Callable[[], object]) -> None:
     base = commit()

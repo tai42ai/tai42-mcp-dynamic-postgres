@@ -25,7 +25,7 @@ VERSION_LINES = {
 
 
 def _git(*arguments: str) -> str:
-    return subprocess.run(["git", *arguments], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *arguments], check=True, capture_output=True).stdout.decode()
 
 
 def _is_commit(name: str) -> bool:
