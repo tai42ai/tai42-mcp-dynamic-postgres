@@ -74,11 +74,14 @@ def test_the_direction_of_a_knn_item_counts_wherever_it_is_given(resolver, on_it
     assert sql.as_string(None) == f'ORDER BY "embedding" <-> (%s)::vector {used}'
 
 
-@pytest.mark.parametrize(("form", "cast"), [("json", "::jsonb"), ("json_array", "::jsonb[]")])
-def test_a_json_column_is_ordered_by_what_the_filters_compare(form, cast):
-    resolver = resolver_from_columns({"meta": ColumnValue(Any, form)})
-    sql, _ = build_order_by_clause([OrderByItem(field="meta")], resolver)
-    assert sql.as_string(None) == f'ORDER BY "meta"{cast} ASC'
+@pytest.mark.parametrize(
+    ("form", "compared"),
+    [("json", "NULLIF(\"c\"::jsonb, 'null')"), ("jsonb", "NULLIF(\"c\", 'null')"), ("json_array", '"c"::jsonb[]')],
+)
+def test_a_json_column_is_ordered_by_what_the_filters_compare(form, compared):
+    resolver = resolver_from_columns({"c": ColumnValue(Any, form)})
+    sql, _ = build_order_by_clause([OrderByItem(field="c")], resolver)
+    assert sql.as_string(None) == f"ORDER BY {compared} ASC"
 
 
 def test_two_directions_that_differ_raise(resolver):

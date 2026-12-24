@@ -214,19 +214,19 @@ def test_join_resolver_quotes_qualified_names():
 
 
 @pytest.mark.parametrize(
-    ("annotation", "form", "cast", "operators", "bound"),
+    ("annotation", "form", "compared", "operators", "bound"),
     [
-        (Any, "json", "::jsonb", {"eq": "1"}, ["1"]),
-        (Any, "json", "::jsonb", {"between": [1, {"k": 2}]}, [1, {"k": 2}]),
-        (Any, "json", "::jsonb", {"in": [{"k": 1}, "x"]}, [{"k": 1}, "x"]),
-        (Any, "jsonb", "", {"eq": {"k": 1}}, [{"k": 1}]),
-        (List[Any], "json_array", "::jsonb[]", {"ne": ["x"]}, [["x"]]),
+        (Any, "json", "NULLIF(\"c\"::jsonb, 'null')", {"eq": "1"}, ["1"]),
+        (Any, "json", "NULLIF(\"c\"::jsonb, 'null')", {"between": [1, {"k": 2}]}, [1, {"k": 2}]),
+        (Any, "json", "NULLIF(\"c\"::jsonb, 'null')", {"in": [{"k": 1}, "x"]}, [{"k": 1}, "x"]),
+        (Any, "jsonb", "NULLIF(\"c\", 'null')", {"eq": {"k": 1}}, [{"k": 1}]),
+        (List[Any], "json_array", '"c"::jsonb[]', {"ne": ["x"]}, [["x"]]),
     ],
 )
-def test_a_value_of_a_json_column_is_compared_as_json(annotation, form, cast, operators, bound):
-    resolver = resolver_from_columns({"meta": ColumnValue(annotation, form)})
-    sql, params = render(WhereFilter.model_validate({"meta": operators}), resolver)
-    assert sql.startswith(f'"meta"{cast} ')
+def test_a_value_of_a_json_column_is_compared_as_json(annotation, form, compared, operators, bound):
+    resolver = resolver_from_columns({"c": ColumnValue(annotation, form)})
+    sql, params = render(WhereFilter.model_validate({"c": operators}), resolver)
+    assert sql.startswith(f"{compared} ")
     assert [[item.obj for item in p] if isinstance(p, list) else p.obj for p in params] == bound
 
 

@@ -84,6 +84,30 @@ async def test_a_json_null_is_a_null_to_a_filter_as_it_is_to_select(db, sql_type
         assert [row["id"] for row in await call("select_public_docs")] == [1, 2]
 
 
+@pytest.mark.parametrize("sql_type", ["json", "jsonb"])
+async def test_a_json_null_is_compared_with_nothing_and_ordered_as_a_null(db, sql_type):
+    await run_sql(
+        "DROP TABLE IF EXISTS public.leaf, public.docs",
+        f"CREATE TABLE public.docs (id int PRIMARY KEY, meta {sql_type})",
+        "INSERT INTO public.docs VALUES (1, 'null'), (2, NULL), (3, '1'), (4, '7')",
+    )
+    async with served() as call:
+        for where, ids in (
+            ({"meta": {"ne": 1}}, [4]),
+            ({"meta": {"lt": 5}}, [3]),
+            ({"meta": {"not_in": [1]}}, [4]),
+            ({"meta": {"between": ["", 5]}}, [3]),
+            ({"NOT": {"meta": {"eq": 1}}}, [4]),
+        ):
+            assert [row["id"] for row in await call("select_public_docs", where=where)] == ids, where
+        for nulls, ids in (("FIRST", [1, 2, 3, 4]), ("LAST", [3, 4, 1, 2])):
+            order_by = [{"field": "meta", "nulls": nulls}, {"field": "id"}]
+            assert [row["id"] for row in await call("select_public_docs", order_by=order_by)] == ids
+        assert await call("update_public_docs", data={"meta": 2}, where={"meta": {"lt": 5}}) == 1
+        assert await call("delete_public_docs", where={"meta": {"ne": 1}}) == 2
+        assert [row["id"] for row in await call("select_public_docs", order_by=[{"field": "id"}])] == [1, 2]
+
+
 async def test_a_numeric_is_matched_whole_by_a_string_and_by_the_number_json_carries(db):
     await run_sql(
         "DROP TABLE IF EXISTS public.sums",
