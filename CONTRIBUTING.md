@@ -78,7 +78,7 @@ bash scripts/whole_repo_checks.sh       # duplicates, import layers, guarded doo
 uv run --no-sync pytest -m integration  # tests against a real PostgreSQL (needs Docker)
 ```
 
-`scripts/whole_repo_checks.sh` fails on anything it finds and prints it with its place.
+`scripts/whole_repo_checks.sh` fails on anything it finds and says what to do about it.
 `GOES_ON_BY_DESIGN` in `tests/test_every_door.py` names the error handlers that are right
 to go on, each with its reason. A new package under `src/` gets its place in the layers of
 `[tool.importlinter]` in `pyproject.toml`.

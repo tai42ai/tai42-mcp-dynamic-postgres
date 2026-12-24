@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The checks that read the Python files together: duplicate code, duplicate names, import layers, guarded doors, dead code.
-# Every check runs to its end; exits 1 when any failed. Each fails on anything it finds and prints it with its place.
+# Every check runs to its end; exits 1 when any failed. Each fails on anything it finds, and what to do about it is printed.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 failed=0

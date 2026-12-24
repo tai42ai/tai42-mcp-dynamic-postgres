@@ -1657,7 +1657,6 @@ name = "tai42-mcp-dynamic-postgres"
 version = "0.5.17"
 source = { editable = "." }
 dependencies = [
-    { name = "anyio" },
     { name = "click" },
     { name = "fastmcp" },
     { name = "psycopg", extra = ["binary"] },
@@ -1669,6 +1668,7 @@ dependencies = [
 
 [package.optional-dependencies]
 dev = [
+    { name = "anyio" },
     { name = "import-linter" },
     { name = "jscpd" },
     { name = "pyright" },
@@ -1686,7 +1686,7 @@ test-integration = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anyio", specifier = ">=4" },
+    { name = "anyio", marker = "extra == 'dev'", specifier = ">=4" },
     { name = "click", specifier = ">=8.2.1" },
     { name = "fastmcp", specifier = ">=3.0.1" },
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.18" },

@@ -140,6 +140,12 @@ RUNNING = (
 )
 LOCKED = "SELECT mode FROM pg_locks WHERE relation = 'shop.parts'::regclass"
 
+# Has every insert and update of `shop.parts` wait.
+HOLD_WRITES = (
+    "CREATE FUNCTION shop.hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(20); RETURN NEW; END $$",
+    "CREATE TRIGGER hold BEFORE INSERT OR UPDATE ON shop.parts FOR EACH ROW EXECUTE FUNCTION shop.hold()",
+)
+
 
 async def rows_of(query):
     async with cursor() as cur:
@@ -167,12 +173,7 @@ async def becomes(query, *, empty, seconds):
     ],
 )
 async def test_a_cancelled_call_ends_its_statement_in_the_database(tmp_path, tool, arguments):
-    await run_sql(
-        "CREATE VIEW shop.slow AS SELECT 1 AS n, pg_sleep(20)::text AS slept",
-        "CREATE FUNCTION shop.hold() RETURNS trigger LANGUAGE plpgsql AS "
-        "$$ BEGIN IF NEW.name = 'slow' THEN PERFORM pg_sleep(20); END IF; RETURN NEW; END $$",
-        "CREATE TRIGGER hold BEFORE INSERT OR UPDATE ON shop.parts FOR EACH ROW EXECUTE FUNCTION shop.hold()",
-    )
+    await run_sql("CREATE VIEW shop.slow AS SELECT 1 AS n, pg_sleep(20)::text AS slept", *HOLD_WRITES)
     log = tmp_path / "server.log"
     async with server(log_file=log) as client:
         request = client.session._request_id
@@ -243,10 +244,16 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def start_command(transport, port):
+def start_command(transport, port, **settings):
+    """Start the command on ``transport`` with the test's settings, ``settings`` among them."""
     arguments = [] if transport == "stdio" else ["-t", transport, "--port", str(port)]
     return subprocess.Popen(
-        [*COMMAND, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        [*COMMAND, *arguments],
+        env={**os.environ, **settings},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
     )
 
 
@@ -281,33 +288,73 @@ async def test_a_server_ends_at_a_signal_with_its_code(transport, sent, code):
         process.communicate()
 
 
-@pytest.mark.usefixtures("shop")
-@pytest.mark.parametrize("transport", ["stdio", "http"])
-async def test_a_server_ended_by_a_signal_during_a_statement_ends_the_statement(transport):
-    await run_sql(
-        "CREATE FUNCTION shop.hold() RETURNS trigger LANGUAGE plpgsql AS "
-        "$$ BEGIN PERFORM pg_sleep(20); RETURN NEW; END $$",
-        "CREATE TRIGGER hold BEFORE UPDATE ON shop.parts FOR EACH ROW EXECUTE FUNCTION shop.hold()",
-    )
-    update = {"name": "update_shop_parts", "arguments": {"data": {"name": "held"}, "where": {"id": {"eq": 1}}}}
-    port = free_port()
-    process = start_command(transport, port)
+class Relay:
+    """A relay between the server and its database, which can stop passing bytes, as a database that does not answer."""
 
-    async def call_over_stdio():
+    def __init__(self, host, port):
+        self.host, self.port, self.pumps, self.passing = host, port, [], asyncio.Event()
+        self.passing.set()
+
+    async def __aenter__(self):
+        self.listening = await asyncio.start_server(self.relay, "127.0.0.1", 0)
+        self.listening_port = self.listening.sockets[0].getsockname()[1]
+        return self
+
+    async def __aexit__(self, *exc):
+        self.listening.close()
+        for pump in self.pumps:
+            pump.cancel()
+
+    async def relay(self, reader, writer):
+        up_reader, up_writer = await asyncio.open_connection(self.host, self.port)
+        self.pumps.append(asyncio.create_task(self.pump(reader, up_writer)))
+        self.pumps.append(asyncio.create_task(self.pump(up_reader, writer)))
+
+    async def pump(self, reader, writer):
+        while data := await reader.read(65536):
+            await self.passing.wait()
+            writer.write(data)
+            await writer.drain()
+        writer.close()
+
+    def hold(self):
+        self.passing.clear()
+
+
+UPDATE = {"name": "update_shop_parts", "arguments": {"data": {"name": "held"}, "where": {"id": {"eq": 1}}}}
+
+
+async def call_update(process, transport, port):
+    """Call ``UPDATE`` on the server of ``process`` over ``transport``; over http, wait for its answer."""
+    if transport == "stdio":
         await asyncio.to_thread(initialize_over_stdio, process)
         for message in (
             {"method": "notifications/initialized"},
-            {"id": 2, "method": "tools/call", "params": update},
+            {"id": 2, "method": "tools/call", "params": UPDATE},
         ):
             process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
         process.stdin.flush()
-
-    async def call_over_http():
+    else:
         await asyncio.to_thread(wait_for, lambda: accepts_connections(port))
         async with Client(f"http://127.0.0.1:{port}/mcp") as client:
-            await client.call_tool(update["name"], update["arguments"])
+            await client.call_tool(UPDATE["name"], UPDATE["arguments"])
 
-    call = asyncio.create_task(call_over_stdio() if transport == "stdio" else call_over_http())
+
+async def ended(process, call):
+    """End ``process`` and ``call``; the end of the server fails a call that waits for its answer."""
+    process.kill()
+    process.communicate()
+    call.cancel()
+    await asyncio.gather(call, return_exceptions=True)
+
+
+@pytest.mark.usefixtures("shop")
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+async def test_a_server_ended_by_a_signal_during_a_statement_ends_the_statement(transport):
+    await run_sql(*HOLD_WRITES)
+    port = free_port()
+    process = start_command(transport, port)
+    call = asyncio.create_task(call_update(process, transport, port))
     try:
         # The server starts within this time too.
         assert await becomes(RUNNING, empty=False, seconds=60)
@@ -317,8 +364,25 @@ async def test_a_server_ended_by_a_signal_during_a_statement_ends_the_statement(
         assert await becomes(LOCKED, empty=True, seconds=1)
         assert await rows_of("SELECT name FROM shop.parts WHERE id = 1") == [("bolt",)]
     finally:
-        process.kill()
-        process.communicate()
-        call.cancel()
-        # The end of the server fails a call that waits for its answer.
-        await asyncio.gather(call, return_exceptions=True)
+        await ended(process, call)
+
+
+@pytest.mark.usefixtures("shop", "interruptible")
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+async def test_a_second_signal_ends_a_server_whose_database_does_not_answer(transport):
+    await run_sql(*HOLD_WRITES)
+    port = free_port()
+    async with Relay(os.environ["PG_HOST"], int(os.environ["PG_PORT"])) as relay:
+        process = start_command(transport, port, PG_PORT=str(relay.listening_port))
+        call = asyncio.create_task(call_update(process, transport, port))
+        try:
+            assert await becomes(RUNNING, empty=False, seconds=60)
+            relay.hold()
+            process.send_signal(signal.SIGINT)
+            # The end waits for the database's answer to the cancel of the statement.
+            await asyncio.sleep(3)
+            assert process.poll() is None
+            process.send_signal(signal.SIGINT)
+            assert await asyncio.to_thread(process.wait, 30) == 130
+        finally:
+            await ended(process, call)

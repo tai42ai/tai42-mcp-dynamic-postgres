@@ -6,7 +6,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Any, Optional
 
-from anyio import CancelScope
 from psycopg import AsyncConnection, AsyncCursor
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
@@ -82,13 +81,12 @@ async def get_connection_pool() -> AsyncConnectionPool[AsyncConnection[Any]]:
 
 
 async def close_connection_pool() -> None:
-    """Close the pool once the database work of every call in flight has ended; a no-op when none exists.
+    """Close the pool, if one was opened, once the database work of every call in flight has ended.
 
     The server's end cancels each call, whose work then cancels its statement in the database and returns its
     connection; a database that does not answer the cancel holds the close until it does or until the wait is
     cancelled. The wait stands before the lock, which a call's work takes to get the pool.
     """
-    # Only close a pool that was actually created; do not build one just to close it.
     global _pool
     if _running:
         await asyncio.wait(_running)
@@ -135,13 +133,20 @@ async def cursor() -> AsyncGenerator[AsyncCursor[Any], None]:
         yield cur
 
 
+def _log_failure(task: asyncio.Task[Any]) -> None:
+    """Log what the database work of a cancelled call failed with: its call was answered before the work ended."""
+    if not task.cancelled() and (error := task.exception()) is not None:
+        logger.error("The database work of a cancelled call failed", exc_info=error)
+
+
 async def _in_own_task[T](work: Coroutine[Any, Any, T]) -> T:
-    """Await ``work`` in a task of its own; a cancelled call cancels it once and waits for it.
+    """Await ``work`` in a task of its own; a cancelled call cancels it once and leaves it to end in its own time.
 
     At one cancel psycopg cancels the statement in the database, rolls back and returns the connection. The server's
     cancel scope cancels every await of the call's own task until the call is left, and with them each of those steps.
-    The call is answered as cancelled before this runs, so what the work then fails with goes to the log alone: a
-    second answer ends the server.
+    The pool's close alone waits for the work: over HTTP the server's shutdown waits for its calls where no signal
+    reaches it. The call is answered as cancelled before this runs, so what the work then fails with goes to the log
+    alone: a second answer ends the server.
     """
     task = asyncio.create_task(work)
     _running.add(task)
@@ -150,10 +155,7 @@ async def _in_own_task[T](work: Coroutine[Any, Any, T]) -> T:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         task.cancel()
-        with CancelScope(shield=True):
-            await asyncio.wait([task])
-        if not task.cancelled() and (error := task.exception()) is not None:
-            logger.exception("The database work of a cancelled call failed", exc_info=error)
+        task.add_done_callback(_log_failure)
         raise
 
 

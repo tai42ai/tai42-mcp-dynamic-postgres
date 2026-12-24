@@ -230,22 +230,29 @@ async def cancelled_at_its_wait(door, work):
     return scope.cancelled_caught
 
 
+async def ends_in_three_steps(waits, steps):
+    """Wait until cancelled, then wait three times more, as psycopg's cancel of a statement does; note each in steps."""
+    waits.set()
+    try:
+        await asyncio.sleep(60)
+    finally:
+        for step in range(3):
+            await asyncio.sleep(0.001)
+            steps.append(step)
+
+
 @DOORS
-async def test_the_work_of_a_cancelled_call_ends_in_its_own_time_before_the_call_does(fake_pool, caplog, door):
-    ended = []
+async def test_a_cancelled_call_leaves_at_once_and_the_pool_closes_after_its_work_has_ended(fake_pool, caplog, door):
+    order = []
 
-    async def work(waits):
-        waits.set()
-        try:
-            await asyncio.sleep(60)
-        finally:
-            # As psycopg's cancel of a statement does, this waits more than once.
-            for step in range(3):
-                await asyncio.sleep(0.001)
-                ended.append(step)
+    async def close():
+        order.append("closed")
 
-    assert await cancelled_at_its_wait(getattr(fake_pool, door), work)
-    assert ended == [0, 1, 2]
+    (await fake_pool.get_connection_pool()).close = close
+    assert await cancelled_at_its_wait(getattr(fake_pool, door), lambda waits: ends_in_three_steps(waits, order))
+    assert order == []
+    await fake_pool.close_connection_pool()
+    assert order == [0, 1, 2, "closed"]
     assert caplog.records == []
 
 
@@ -258,33 +265,23 @@ async def test_what_the_work_of_a_cancelled_call_fails_with_is_logged(fake_pool,
             raise ValueError("failed after the cancel")
 
     assert await cancelled_at_its_wait(fake_pool.run_write, work)
+    await fake_pool.close_connection_pool()
     assert "The database work of a cancelled call failed" in caplog.text
     assert "failed after the cancel" in caplog.text
 
 
-async def test_the_pool_closes_after_the_work_of_a_cancelled_call_has_ended(fake_pool):
-    order, running = [], asyncio.Event()
+async def test_a_call_that_has_yet_to_take_the_pool_ends_before_the_pool_closes(fake_pool):
+    async def work(_cur):
+        return fake_pool._pool.closed
 
-    async def work(waits):
-        waits.set()
-        running.set()
-        try:
-            await asyncio.sleep(60)
-        finally:
-            # As psycopg's cancel of a statement does, this waits more than once.
-            for step in range(3):
-                await asyncio.sleep(0.001)
-                order.append(step)
-
-    async def close():
-        order.append("closed")
-
-    (await fake_pool.get_connection_pool()).close = close
-    call = asyncio.ensure_future(cancelled_at_its_wait(fake_pool.run_write, work))
-    await running.wait()
-    await fake_pool.close_connection_pool()
-    assert order == [0, 1, 2, "closed"]
-    assert await call
+    call = asyncio.ensure_future(fake_pool.run_read(work))
+    # The call has begun its work, which waits for its first turn.
+    await asyncio.sleep(0)
+    assert fake_pool._pool is None
+    async with asyncio.timeout(5):
+        await fake_pool.close_connection_pool()
+    assert await call is False
+    assert fake_pool._pool is None
 
 
 async def test_a_cancelled_close_ends_at_once_and_leaves_the_work_running(fake_pool):
