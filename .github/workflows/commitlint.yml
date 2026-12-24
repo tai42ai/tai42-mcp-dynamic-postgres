@@ -18,8 +18,6 @@ jobs:
       pull-requests: read # amannn reads the PR title
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          fetch-depth: 0 # commitlint walks the PR commit range
       # The commitlint action is a Docker action whose image lives on Docker Hub; it
       # runs here from the mirror, by the image's digest, with the action's inputs.
       - name: Lint commits
