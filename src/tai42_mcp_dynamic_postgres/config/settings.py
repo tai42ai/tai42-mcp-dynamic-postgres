@@ -2,15 +2,26 @@
 
 from functools import cache
 from pathlib import Path
+from typing import Mapping, Optional, Tuple, Type
 
+from dotenv import dotenv_values
 from pydantic import Field, SecretStr, ValidationError, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, DotEnvSettingsSource, PydanticBaseSettingsSource, SettingsConfigDict
 
 ENV_PREFIX = "PG_"
+ENV_FILE = ".env"
 
 
 class InvalidSettingsError(ValueError):
     """A setting is missing or cannot be read; the message names its variable and never its value."""
+
+
+class _ValuesAsWritten(DotEnvSettingsSource):
+    """The ``.env`` file with each value as it is written; pydantic-settings would replace a ``${NAME}`` in it."""
+
+    def _load_env_vars(self) -> Mapping[str, Optional[str]]:
+        written = dotenv_values(ENV_FILE, interpolate=False)
+        return {name.lower(): value for name, value in written.items() if value}
 
 
 class PostgresSettings(BaseSettings):
@@ -22,7 +33,7 @@ class PostgresSettings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX,
-        env_file=".env",
+        env_file=ENV_FILE,
         # A program that forwards a variable it has no value for sets it empty.
         env_ignore_empty=True,
         # The file may hold the variables of other programs.
@@ -30,6 +41,19 @@ class PostgresSettings(BaseSettings):
         # An error's text would show the values read, the password among them.
         hide_input_in_errors=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: Type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> Tuple[PydanticBaseSettingsSource, ...]:
+        """Read the file by a source of its own, in the place of the one given."""
+        return init_settings, env_settings, _ValuesAsWritten(settings_cls), file_secret_settings
+
     tools_dir: str = Field(
         "~/.cache/tai42-mcp-dynamic-postgres/tools",
         validate_default=True,

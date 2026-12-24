@@ -28,6 +28,15 @@ def test_the_env_file_of_the_start_folder_is_read(set_settings, tmp_path):
     assert dict(os.environ) == before
 
 
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+def test_a_value_of_the_env_file_is_read_as_written(set_settings, tmp_path, quote):
+    (tmp_path / ".env").write_text(f"PG_PASSWORD={quote}pa${{SS}}w${{PG_DB}}d{quote}\npg_host=from_file\nPG_PORT\n")
+    set_settings(PG_PASSWORD=None, SS="zz")
+    settings = postgres_settings()
+    assert settings.password.get_secret_value() == "pa${SS}w${PG_DB}d"
+    assert (settings.host, settings.port) == ("from_file", 5432)
+
+
 def test_an_empty_variable_is_an_absent_one(set_settings, tmp_path):
     set_settings(PG_DB="", PG_USER="", PG_PASSWORD="", PG_HOST="", PG_PORT="")
     assert refused()[0] == ["PG_DB", "PG_PASSWORD", "PG_USER"]
