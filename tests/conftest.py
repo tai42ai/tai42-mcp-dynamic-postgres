@@ -6,9 +6,11 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
 
-# FastMCP reads the shell's settings once, as a test module imports it, whatever the case of a variable's name.
+# FastMCP reads its settings once, as a test module imports it: the shell's, whatever the case of a variable's name, and
+# those of a .env file in the folder of the start, unless a variable names another file.
 for name in [name for name in os.environ if name.upper().startswith("FASTMCP_")]:
     del os.environ[name]
+os.environ["FASTMCP_ENV_FILE"] = os.devnull
 
 
 @pytest.fixture
