@@ -1,18 +1,25 @@
-"""Generate the tool files, prune stale ones, and register the tools on the app."""
+"""Generate the tool files of a start and register their tools on the app."""
 
-import importlib
+import logging
 import sys
+from importlib.abc import FileLoader, SourceLoader
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 from tai42_mcp_dynamic_postgres import tools
+from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
 from tai42_mcp_dynamic_postgres.core import app as app_module
-from tai42_mcp_dynamic_postgres.gen.builders.base_gen import OUTPUT_DIR, TOOLS_SUFFIX, BaseGen
+from tai42_mcp_dynamic_postgres.gen.builders.base_gen import BaseGen
 from tai42_mcp_dynamic_postgres.gen.builders.delete_gen import DeleteGen
 from tai42_mcp_dynamic_postgres.gen.builders.insert_gen import InsertGen
 from tai42_mcp_dynamic_postgres.gen.builders.select_gen import SelectGen
 from tai42_mcp_dynamic_postgres.gen.builders.select_joined_gen import SelectJoinedGen
 from tai42_mcp_dynamic_postgres.gen.builders.update_gen import UpdateGen
+from tai42_mcp_dynamic_postgres.gen.folder import tools_folder
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import TableInfo, introspect_schema
+
+_logger = logging.getLogger(__name__)
 
 # Tool names this loader registered on the shared app, keyed by generated-module
 # name. Tracked so a repeat ``load_dynamic_tools`` call can refresh or deregister a
@@ -63,10 +70,31 @@ def _check_select_joined_name_collisions(gen: SelectJoinedGen, tables: Dict[str,
         if name in seen:
             raise ValueError(
                 f"Select-joined name collision: groups {seen[name]} and {group} both derive the tool "
-                f"and model name {name!r}, so one join tool would silently overwrite the other. Rename "
-                f"or restructure one of the groups so their flattened schema_table names differ."
+                f"and model name {name!r}, so one join tool would silently overwrite the other. The name holds "
+                f"the schema of a group's first table and the names of all its tables, without their schemas: "
+                f"start one of the groups with another table, or rename a table."
             )
         seen[name] = group
+
+
+def _warn_of_unknown_columns(gen_list: List[BaseGen], tables: Dict[str, TableInfo]) -> None:
+    """Name in one warning the columns to leave out that no table has.
+
+    ``id`` is not named: updates leave it out by default, whether a table has it or not.
+    """
+    known = {"id"} | {col.name for info in tables.values() for col in info.columns}
+    unknown = [
+        f"--ignore-{gen.prefix.replace('_', '-')}-column {name}"
+        for gen in gen_list
+        for name in gen.ignore_columns
+        if name not in known
+    ]
+    if unknown:
+        _logger.warning(
+            "No table that gets a tool has a column of this name that the connected role (PG_USER) may use, so nothing "
+            "is left out: %s",
+            ", ".join(unknown),
+        )
 
 
 def _build_generators(
@@ -95,67 +123,61 @@ def _build_generators(
     return gen_list
 
 
-async def _generate_tool_files(gen_list: List[BaseGen], overwrite: bool) -> None:
-    """Introspect the schema and write each generator's tool file.
+async def _generate_tool_files(gen_list: List[BaseGen], folder: Path, overwrite: bool) -> None:
+    """Introspect the schema and write each generator's tool file into ``folder``.
 
-    Schema/table and select-joined name collisions are checked before any write.
+    Without ``overwrite`` a file that is there is kept. Schema/table and
+    select-joined name collisions are checked before any write.
     """
-    to_generate = gen_list if overwrite else [gen for gen in gen_list if not gen.is_exists]
+    to_generate = [gen for gen in gen_list if overwrite or not (folder / gen.file_name).exists()]
     if to_generate:
         tables, fks = await introspect_schema()
         _check_name_collisions(tables)
         for gen in to_generate:
             if isinstance(gen, SelectJoinedGen):
                 _check_select_joined_name_collisions(gen, tables)
+        _warn_of_unknown_columns(to_generate, tables)
         for gen in to_generate:
-            gen.generate_file(tables, fks)
+            gen.generate_file(folder, tables, fks)
 
 
-def _prune_stale_tool_files(gen_list: List[BaseGen]) -> None:
-    """Delete previously-generated tool files not part of this load.
+class _GeneratedToolLoader(FileLoader, SourceLoader):
+    """Loads a generated file from its text alone.
 
-    A later --readonly run then never serves stale write tools.
+    Python's own source loader takes the bytecode of an earlier file of the same
+    length written in the same second for the bytecode of this one.
     """
-    expected = {f"{gen.module_name}.py" for gen in gen_list}
-    for path in OUTPUT_DIR.glob(f"*{TOOLS_SUFFIX}.py"):
-        if path.name not in expected:
-            path.unlink()
 
 
-async def _import_and_track_tools(gen_list: List[BaseGen]) -> None:
-    """Import exactly this load's tool modules and track the tools each registers.
+def _import_file(module_name: str, path: Path) -> None:
+    """Run the file at ``path`` as a new module ``module_name``."""
+    spec = spec_from_file_location(module_name, path, loader=_GeneratedToolLoader(module_name, str(path)))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no module can be made of {path}")
+    module = module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
 
-    The writable output dir is made importable, tools of modules no longer
-    generated are deregistered, and each module is reloaded (if already imported)
-    or imported. Tracking runs in ``finally`` so tools registered before a
-    mid-module raise are still removable, not leaked.
+
+async def _import_and_track_tools(gen_list: List[BaseGen], folder: Path) -> None:
+    """Import exactly this load's tool modules from ``folder`` and track the tools each registers.
+
+    Tools of modules no longer generated are deregistered. Tracking runs in
+    ``finally`` so tools registered before a mid-module raise are still
+    removable, not leaked.
     """
-    # Make the writable output dir importable, then import exactly this load's
-    # modules (never a blanket walk of whatever files happen to be on disk).
-    if str(OUTPUT_DIR) not in tools.__path__:
-        tools.__path__.append(str(OUTPUT_DIR))
-
-    # Deregister tools of any module this load no longer generates, so the app
-    # stops serving a tool whose generated file was just pruned.
     expected_modules = {gen.module_name for gen in gen_list}
     for stale_module in [name for name in _registered_tools if name not in expected_modules]:
         _deregister_module_tools(stale_module)
 
     for gen in gen_list:
         module_name = f"{tools.__name__}.{gen.module_name}"
-        # Drop this module's previously-registered tools first so a reload
-        # re-registers them cleanly instead of warning on a duplicate name.
+        # Drop this module's previously-registered tools first so an import
+        # registers them cleanly instead of warning on a duplicate name.
         _deregister_module_tools(gen.module_name)
         before = await _live_tool_names()
         try:
-            existing = sys.modules.get(module_name)
-            if existing is not None:
-                # Already imported in this process: reload so a regenerated file
-                # (new schema or flags) actually re-registers, rather than serving
-                # a stale cached module.
-                importlib.reload(existing)
-            else:
-                importlib.import_module(module_name)
+            _import_file(module_name, folder / gen.file_name)
         except ImportError as e:
             raise ImportError(f"Failed to import generated tool module {module_name!r}: {e}") from e
         finally:
@@ -172,10 +194,13 @@ async def load_dynamic_tools(
     ignore_select_joined_columns: Optional[List[str]] = None,
     select_joined: Optional[List[List[str]]] = None,
 ) -> None:
-    """Generate, prune, and (re)register the scoped tools for the live schema.
+    """Generate and (re)register the scoped tools for the live schema.
 
-    Safe to call again in the same process: regenerated modules are reloaded and
-    tools of no-longer-generated modules are deregistered.
+    Without ``overwrite``, files an earlier start wrote with the same choices are
+    used as they are. With no ``ignore_insert_columns``, an ``id`` the database
+    fills is left out of the insert tools. Safe to call again in the same
+    process: every module is imported anew and tools of no-longer-generated
+    modules are deregistered. A load that leaves no tool warns.
     """
     gen_list = _build_generators(
         readonly,
@@ -186,6 +211,23 @@ async def load_dynamic_tools(
         ignore_select_joined_columns,
         select_joined,
     )
-    await _generate_tool_files(gen_list, overwrite)
-    _prune_stale_tool_files(gen_list)
-    await _import_and_track_tools(gen_list)
+    folder = tools_folder(
+        readonly=readonly,
+        allow_unfiltered=allow_unfiltered,
+        ignore_insert_columns=ignore_insert_columns,
+        ignore_select_columns=ignore_select_columns,
+        ignore_update_columns=ignore_update_columns,
+        ignore_select_joined_columns=ignore_select_joined_columns,
+        select_joined=select_joined,
+    )
+    await _generate_tool_files(gen_list, folder, overwrite)
+    await _import_and_track_tools(gen_list, folder)
+    if not any(_registered_tools.values()):
+        settings = postgres_settings()
+        _logger.warning(
+            "The server has no tool: with these options there is none for what the role %r (PG_USER) may use in the "
+            "database %r (PG_DB). Check both names, and the rights the role was granted. A foreign table, and "
+            "the tables and views an extension brings, get no tool.",
+            settings.user,
+            settings.db,
+        )

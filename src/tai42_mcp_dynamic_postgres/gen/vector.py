@@ -1,6 +1,6 @@
 """pgvector distance operators and text-literal rendering."""
 
-from typing import Dict, List
+from typing import Dict, List, Union
 
 from psycopg import sql
 
@@ -12,6 +12,6 @@ KNN_OPS: Dict[str, sql.SQL] = {
 }
 
 
-def vector_literal(query: List[float]) -> str:
-    """Render a float vector as a pgvector text literal, e.g. ``[1.0,2.0]``."""
-    return "[" + ",".join(map(str, query)) + "]"
+def vector_literal(items: Union[List[float], List[str]]) -> str:
+    """Render the numbers of a vector, or their texts, as a pgvector text literal, e.g. ``[1.0,2.0]``."""
+    return "[" + ",".join(map(str, items)) + "]"

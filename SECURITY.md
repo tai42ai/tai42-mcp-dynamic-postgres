@@ -16,8 +16,7 @@ issue before any public disclosure.
 
 ## Supported Versions
 
-This project is pre-1.0; security fixes are applied to the latest released
-version only.
+Security fixes are applied to the latest released version only.
 
 ## The security model
 
@@ -50,11 +49,26 @@ GRANT SELECT ON ALL TABLES IN SCHEMA app TO agent;
 
 -- Read/write example: add only the verbs you want
 GRANT INSERT, UPDATE, DELETE ON app.events TO agent;
+-- A serial column takes its default from a sequence
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA app TO agent;
+
+-- Only some columns of a table: first take back the right on the whole table
+REVOKE SELECT ON app.people FROM agent;
+GRANT SELECT (id, name) ON app.people TO agent;
 ```
 
-Restrict the visible surface further with `search_path` and by exposing only the
-schema you intend the agent to touch. Anything the role cannot do, the agent
-cannot do — regardless of what tools are generated.
+The role's rights also decide what the agent sees. A table gets a tool for each
+verb the role holds on it, and a tool names only the columns the role may use with
+that verb: a table or column the role has no right on appears nowhere. `update_*`
+and `delete_*` also need `SELECT` on the columns that filter the rows; a role that can
+read no column of a table gets the two only with `--allow-unfiltered`, for all its rows. A right the
+role has through ownership, another role or `PUBLIC` counts; `search_path` plays no
+part. Anything the role cannot do, the agent cannot do — regardless of what tools
+are generated. A foreign table, and the tables and views an extension brings, get no
+tool.
+
+The rights are read at the start. After a change to them, start the server again,
+without `--no-overwrite`.
 
 ## What the tool layer protects against
 
@@ -65,11 +79,14 @@ cannot do — regardless of what tools are generated.
   unknown field raises an error and never reaches the query as text. All values
   are passed as bound parameters.
 - **No accidental full-table writes.** `update_*` and `delete_*` require a
-  `WHERE` filter. A call with no filter raises an error unless the server was
+  `WHERE` filter. A filter with a part that compares with nothing, such as
+  `{"closed": {"eq": null}}`, is refused. A call with no filter raises an error unless the server was
   started with `--allow-unfiltered` (see below).
-- **No surprise schemas.** Tables/columns whose names are not valid identifiers
-  (`[A-Za-z_][A-Za-z0-9_]*`) are rejected at generation time with a clear error
-  rather than producing broken or ambiguous code.
+- **No surprise schemas.** Tables/columns whose names hold anything but the letters
+  A to Z, digits and underscores, or start with a digit (`[A-Za-z_][A-Za-z0-9_]*`),
+  are rejected at generation time with a clear error rather than producing broken or
+  ambiguous code. So is a column of a type the server has no mapping for. The start fails, naming the table and column, until it is renamed or
+  the role has no right on it.
 
 ## What it does NOT protect against
 
@@ -77,10 +94,18 @@ cannot do — regardless of what tools are generated.
   subset of rows. If one agent must not read or modify another tenant's rows,
   enforce that with PostgreSQL Row-Level Security (RLS) policies on the role.
 - **Column-level secrets.** `ignore_*` flags shape the generated tool inputs and
-  models; they are not an access-control mechanism. Use `GRANT`/`REVOKE` at the
-  column level for real restriction.
+  models; they are not an access-control mechanism. For real restriction, grant the
+  role the other columns by name, as above. A right on the whole table covers every
+  column, and a `REVOKE` of one column takes nothing from it: revoke the right on the
+  table first.
 - **Resource exhaustion.** A `select_*` with no `limit` can return large result
-  sets. Apply statement timeouts and connection limits on the role.
+  sets. `PG_STATEMENT_TIMEOUT` (30 seconds by default) ends a statement that runs
+  longer; the server sets it on every connection, so it wins over a
+  `statement_timeout` of the role. Set connection limits on the role.
+- **Who calls the tools.** The server asks for no credential. Over `stdio` its one
+  caller is the client that started it; over an HTTP transport it is whoever
+  reaches the port. Open that port only to callers you trust, or put a proxy that
+  authenticates them in front of it.
 
 ## The `--allow-unfiltered` flag
 

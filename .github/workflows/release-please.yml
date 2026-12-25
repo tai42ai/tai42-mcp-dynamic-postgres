@@ -21,11 +21,19 @@ jobs:
     outputs:
       pr: ${{ steps.release.outputs.pr }}
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/release-secret
+        id: token
+        with:
+          name: RELEASE_PLEASE_TOKEN
+          value: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          without: no release pull request is opened, and no tag or GitHub Release is made
       # The PAT (not GITHUB_TOKEN) is required so the release PR triggers CI and
       # the tag it creates on merge triggers release.yml — refs written by
       # GITHUB_TOKEN do not fire workflows.
       - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         id: release
+        if: steps.token.outputs.present == 'true'
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
@@ -46,11 +54,7 @@ jobs:
           ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
           path: tai42-mcp-dynamic-postgres
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: "0.11.26"
-          enable-cache: true
-      - run: uv python install 3.13
+      - uses: ./tai42-mcp-dynamic-postgres/.github/actions/uv-python
       - name: Refresh uv.lock
         working-directory: tai42-mcp-dynamic-postgres
         run: uv lock

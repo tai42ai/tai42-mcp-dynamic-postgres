@@ -1,54 +1,40 @@
 """Runtime helper backing the generated ``insert`` tools."""
 
-from typing import AbstractSet, Any, List, Optional, Sequence, Tuple, Union
+from typing import Any, List, Optional, Sequence, Tuple, Type, Union
 
-from psycopg import sql
-from psycopg.types.json import Json
+from psycopg import AsyncCursor, sql
+from pydantic import BaseModel
 
-from tai42_mcp_dynamic_postgres.database.connection import get_connection_pool
+from tai42_mcp_dynamic_postgres.database.connection import run_write
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues, given_values
+from tai42_mcp_dynamic_postgres.gen.templates.rows import rows_as
 
 
 async def insert_tmpl(
     table: str,
-    columns: List[str],
-    values: List[Tuple[Any, ...]],
+    columns: ColumnValues,
+    rows: Sequence[BaseModel],
     raise_on_conflict: bool = True,
-    default_columns: Optional[Sequence[str]] = None,
-    json_columns: Optional[Sequence[str]] = None,
-    pk_columns: Optional[Sequence[str]] = None,
-    provided_fields: Optional[Sequence[AbstractSet[str]]] = None,
-) -> Union[List[Any], int]:
-    """Insert rows, returning each inserted row's primary key.
+    key: Optional[Type[BaseModel]] = None,
+) -> Union[List[BaseModel], int]:
+    """Insert rows, returning the primary key of each as a ``key``.
 
-    ``provided_fields`` is, per row, the columns the caller actually supplied
-    (``model_fields_set``), separating an omitted field from an explicit ``null``:
-    an omitted column with a database default (``default_columns``) is emitted as
-    ``DEFAULT``; a supplied column always binds its value, so an explicit ``None``
-    writes SQL ``NULL``. When ``provided_fields`` is ``None`` every column counts
-    as supplied. ``json_columns`` values are wrapped in ``Json(...)``. With
-    ``pk_columns`` the query ``RETURNING``s them (scalar list for a single key,
-    list of tuples for composite); otherwise it returns the affected row count.
+    A column that a row does not give is written as ``DEFAULT``, which is ``NULL``
+    where the column has no default; an explicit null is written as ``NULL``.
+    ``key`` is the row model of the primary key, its fields' aliases the key's columns:
+    the query ``RETURNING``s them and each row comes back as one ``key``. Without one
+    the affected row count is returned.
     """
-    if not values:
-        return [] if pk_columns else 0
-
-    default_set = set(default_columns or [])
-    json_set = set(json_columns or [])
+    if not rows:
+        return [] if key else 0
+    key_columns = [field.alias or name for name, field in key.model_fields.items()] if key else []
 
     params: List[Any] = []
     row_sqls: List[sql.Composable] = []
-    for i, row in enumerate(values):
-        provided = provided_fields[i] if provided_fields is not None else None
-        cells: List[sql.Composable] = []
-        for col, val in zip(columns, row, strict=True):
-            # DEFAULT only when the caller omitted the column and it has a
-            # database default; a supplied value (including None -> NULL) binds.
-            omitted = provided is not None and col not in provided
-            if omitted and col in default_set:
-                cells.append(sql.SQL("DEFAULT"))
-            else:
-                cells.append(sql.Placeholder())
-                params.append(Json(val) if col in json_set else val)
+    for row in rows:
+        bound = {col: columns[col].bind(value) for col, value in given_values(row).items()}
+        params.extend(bound[col] for col in columns if col in bound)
+        cells = [sql.Placeholder() if col in bound else sql.SQL("DEFAULT") for col in columns]
         row_sqls.append(sql.SQL("({})").format(sql.SQL(", ").join(cells)))
 
     conflict_clause = sql.SQL("") if raise_on_conflict else sql.SQL("ON CONFLICT DO NOTHING")
@@ -59,17 +45,12 @@ async def insert_tmpl(
         values=sql.SQL(", ").join(row_sqls),
         conflict=conflict_clause,
     )
-    if pk_columns:
-        query = query + sql.SQL(" RETURNING ") + sql.SQL(", ").join(sql.Identifier(col) for col in pk_columns)
+    if key_columns:
+        query = query + sql.SQL(" RETURNING ") + sql.SQL(", ").join(sql.Identifier(col) for col in key_columns)
 
-    # pool.connection() commits on success and rolls back on exception.
-    pool = await get_connection_pool()
-    async with pool.connection() as conn, conn.cursor() as cur:
+    async def write(cur: AsyncCursor[Any]) -> Tuple[int, List[Any]]:
         await cur.execute(query, params)
-        if not pk_columns:
-            return cur.rowcount
-        rows = await cur.fetchall()
+        return cur.rowcount, await cur.fetchall() if key else []
 
-    if len(pk_columns) == 1:
-        return [row[0] for row in rows]
-    return [list(row) for row in rows]
+    count, keys = await run_write(write)
+    return rows_as(key_columns, keys, key) if key else count

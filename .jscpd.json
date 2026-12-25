@@ -1,0 +1,12 @@
+{
+  "//": [
+    "format: the code under these paths is Python, all but the one shell script that runs the checks.",
+    "ignorePattern: import lines repeat wherever two modules use the same things; that is no copied code.",
+    "minTokens, minLines: jscpd's own defaults; a shorter run is mostly a call, a signature or a test's set-up written twice."
+  ],
+  "path": ["src", "scripts", "tests"],
+  "format": ["python"],
+  "ignorePattern": ["(?m)^(from|import) [^\n]*$"],
+  "minTokens": 50,
+  "minLines": 5
+}

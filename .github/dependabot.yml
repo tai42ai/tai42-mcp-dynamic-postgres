@@ -1,7 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers the workflows alone; each local action is a folder of its own.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
   - package-ecosystem: uv

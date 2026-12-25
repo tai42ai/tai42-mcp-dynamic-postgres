@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+import check_file_size
 from check_file_size import (
     MAX_SOURCE_LINES,
     count_lines,
@@ -57,3 +60,37 @@ def test_oversized_modules_empty_when_all_within_limit(tmp_path: Path) -> None:
     _write(src / "small.py", 10)
 
     assert oversized_modules([src], max_lines=MAX_SOURCE_LINES) == []
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The repository the command reads: one under a folder named ``tests``, with one small module."""
+    repository = tmp_path / "tests" / "repository"
+    for name in check_file_size.SOURCE_DIRS:
+        (repository / name).mkdir(parents=True)
+    _write(repository / "src" / "small.py", MAX_SOURCE_LINES)
+    monkeypatch.setattr(check_file_size, "ROOT", repository)
+    return repository
+
+
+def test_the_command_passes_when_every_module_is_within_the_limit(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert check_file_size.main() == 0
+    assert capsys.readouterr().out == f"All source modules are within {MAX_SOURCE_LINES} lines.\n"
+
+
+@pytest.mark.parametrize("folder", check_file_size.SOURCE_DIRS)
+def test_the_command_fails_on_a_module_over_the_limit(
+    root: Path, capsys: pytest.CaptureFixture[str], folder: str
+) -> None:
+    _write(root / folder / "big.py", MAX_SOURCE_LINES + 1)
+    assert check_file_size.main() == 1
+    assert f"{folder}/big.py: {MAX_SOURCE_LINES + 1} lines exceeds" in capsys.readouterr().out
+
+
+def test_the_command_fails_when_a_source_folder_is_missing(root: Path) -> None:
+    (root / "src" / "small.py").unlink()
+    (root / "src").rmdir()
+    with pytest.raises(FileNotFoundError, match="src"):
+        check_file_size.main()

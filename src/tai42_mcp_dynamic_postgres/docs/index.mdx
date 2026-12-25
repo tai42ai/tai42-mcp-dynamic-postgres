@@ -5,15 +5,28 @@ description: Configure and run the PostgreSQL MCP server — the PG_ and TOOLS_D
 
 Point the server at a PostgreSQL database and it introspects the schema and
 generates one typed MCP tool per DML operation per table. What the agent can reach
-is set two ways that must agree: the CLI flags below decide which tools exist, and
-the PostgreSQL role you connect as decides what those tools can physically do.
+is set by the PostgreSQL role you connect as: a table or column it has no right on
+gets no tool, and each verb exists only where the role holds it. `update` and `delete` also need a
+column the role can read, to filter by, unless `--allow-unfiltered` is given. A view or a
+materialized view gets `select` alone, whatever the role's rights; a foreign table, and
+the tables and views an extension brings, get no tool. The CLI flags below narrow that
+further.
 Connect as a dedicated least-privilege role, never a superuser.
 
 ## Connection settings
 
 Connection and pooling come from environment variables. `PG_DB`, `PG_USER`, and
 `PG_PASSWORD` have no default — a missing one fails at startup rather than
-connecting with a phantom value.
+connecting with a phantom value. An empty `PG_*` variable, or an empty `TOOLS_DIR`,
+counts as a missing one.
+
+A variable that is not in the environment is read from a `.env` file in the folder
+the server is started in. No other folder is searched, and other names in the file
+are ignored, except those that start with `FASTMCP_`: FastMCP, which the server runs on,
+reads its own settings from the same file.
+
+To demand TLS, set `PGSSLMODE`, such as `require`, in the environment of the server's
+process; in the `.env` file it is one of the ignored names.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -27,7 +40,7 @@ connecting with a phantom value.
 | `PG_POOL_MAX_SIZE` | `10` | Maximum pooled connections. |
 | `PG_POOL_TIMEOUT` | `10` | Pool acquire timeout (seconds). |
 | `PG_POOL_MAX_LIFETIME` | `300` | Maximum connection lifetime (seconds). |
-| `TOOLS_DIR` | `~/.cache/tai42-mcp-dynamic-postgres/tools` | Where generated tool files are written. |
+| `TOOLS_DIR` | `~/.cache/tai42-mcp-dynamic-postgres/tools` | Where generated tool files are written, in a folder of its own per server version, database, role and set of flags. Servers can share it; nothing in it is deleted, and you can empty it while no server is starting. A leading `~` is the home folder. |
 
 ## Scoping flags
 
@@ -35,12 +48,12 @@ The flags decide which tools are generated and how permissive they are.
 
 | Flag | Default | Effect |
 | --- | --- | --- |
-| `--overwrite / --no-overwrite` | on | Regenerate tool files on startup so they track the schema; `--no-overwrite` reuses existing files. |
+| `--overwrite / --no-overwrite` | on | Regenerate tool files on startup so they track the schema; `--no-overwrite` reuses the files an earlier start with the same version, database, role and flags wrote. |
 | `--readonly` | off | Generate only `select`/`select_joined` tools — no insert, update, or delete. |
 | `--allow-unfiltered` | off | Allow `update`/`delete` to run without a `WHERE` filter (affects every row). Off means unfiltered writes raise. |
-| `--select-joined a,b,c` | — | Generate a joined select over the given tables (repeatable). |
-| `--ignore-insert-column` | `id` | Column to exclude from insert inputs (repeatable). |
-| `--ignore-update-column` | `id` | Column to exclude from update inputs (repeatable). |
+| `--select-joined public.a,public.b` | — | Generate a joined select over the given tables, each named with its schema (repeatable). They are joined on their foreign keys, each table with every table before it that a key relates it to: a row joins where at least one of those keys holds and none fails, and a key to a table that has no row there (its columns of the key are null) neither holds nor fails. Where two tables have more than one key between them, the first by constraint name is used, the tool's description says which columns it joins on, and the start logs a warning. |
+| `--ignore-insert-column` | `id`, where the database fills it | Column to exclude from insert inputs (repeatable). Given, it replaces the default. |
+| `--ignore-update-column` | `id` | Column to exclude from update inputs (repeatable). Given, it replaces the default. |
 | `--ignore-select-column` | — | Column to exclude from select output models (repeatable). |
 | `--ignore-select-joined-column` | — | Column to exclude from joined select models (repeatable). |
 | `-t, --transport` | `stdio` | `stdio`, `http`, `sse`, or `streamable-http`. |
@@ -72,6 +85,10 @@ For a network-mounted server, choose an HTTP transport and bind a host and port
 uvx tai42-mcp-dynamic-postgres -t http --host 0.0.0.0 --port 8000
 ```
 
+The server asks for no credential: whoever reaches the port can call every tool it
+serves, the writes among them unless you start it with `--readonly`. Open the port
+only to callers you trust, or put a proxy that authenticates them in front of it.
+
 ## Generated tools
 
 For a table `public.events` you get (unless `--readonly`):
@@ -81,17 +98,51 @@ For a table `public.events` you get (unless `--readonly`):
 - `update_public_events(data, where)`
 - `delete_public_events(where)`
 
+For `--select-joined public.events,public.alerts` you get
+`select_joined_public_events_alerts(where, order_by, limit, offset)`, named after the first
+table's schema and then each table. Its fields, in `where` and `order_by` too, are the columns as
+`schema_table_column`, such as `public_alerts_id`.
+
 Column types map to native Python: temporal columns to `datetime`/`date`/`time`,
 `uuid` to `uuid.UUID`, `numeric`/`decimal` to `Decimal`, `json`/`jsonb` to `Any`,
-and array columns to `list[...]`. `insert` returns the table's real primary key (a
-scalar list for a single-column key, a list of lists for a composite key, or the
-affected row count when the table has none); columns with a database default are
-omittable. `order_by` items take an optional `nulls` (`FIRST`/`LAST`).
+enums to `str`, and array columns to lists, whose items may be null or lists again.
+`bytea`, `inet`, `cidr`, `macaddr` and `interval` are the text PostgreSQL writes and
+reads, such as `\\x89ff` for `bytea` in JSON; an `IntervalStyle` or `bytea_output` that the
+role or the database sets gives that text its form. A `DateStyle` or `extra_float_digits` of
+theirs changes nothing. `NaN` and the infinities of a number column are the
+strings `"NaN"`, `"Infinity"` and `"-Infinity"`. A date or time Python has no value for is a string
+too, as PostgreSQL writes it: `"infinity"`, `"-infinity"`, a year before 1 or after 9999 such as
+`"0044-03-15 BC"`, and the time `"24:00:00"`. A null is written as SQL `NULL`, for a JSON column too;
+a JSON `null` that another program stored in one, or as an item of a `json[]` or `jsonb[]`, is a null to
+`select`, to every filter and to `order_by`.
+A column of another type, an array of `vector` among them, stops the start with an error that names
+it, unless the role has no right on the column.
+
+A `timestamptz` is the moment stored, with its offset in the session's `TimeZone`; a `timetz` has
+the offset it was stored with. JSON's own form of a time has no place for the seconds of an offset,
+which many zones have before their standard time, so a value with such an offset is the string
+`"1935-06-01 11:15:30-00:44:30"`, or `"12:00:00+00:44:30"` for a `timetz`. A filter and a write
+take the value as `select` returned it. A date or time is never a number: seconds since 1970, and
+a text of digits alone, are refused.
+
+A `timestamp` or `time` column holds no time zone, so `insert`, `update` and every filter
+refuse a value with an offset, a final `Z` among them. A value without an offset for a column
+with a time zone is read in the session's `TimeZone`.
+
+A column that only the database may write, a generated one or a `GENERATED ALWAYS`
+identity, is read and filtered but is no input. `insert` and `update` refuse a value
+for a column they do not list. `insert` returns the table's real primary key, one row of the
+key's columns per row inserted, such as `{"id": 7}`, as `select` gives it (or the affected
+row count when the table has none or the role may not read it). An inserted row may leave out a
+column with a database default, an identity among them, which then takes the default, and a
+nullable column without one, which is then null. `order_by` items take an
+optional `nulls` (`FIRST`/`LAST`); the `direction` of a `knn` item stands on the item or inside
+`knn`, and two that differ are refused.
 
 ### Filtering — `WhereFilter`
 
 `select`, `update`, and `delete` accept a `where` argument. Field names must be
-real columns of the table; unknown fields are rejected, and values are always
+columns of the table that the role may read; unknown fields are rejected, and values are always
 bound parameters, so there is no path for SQL injection through field names.
 
 ```jsonc
@@ -107,10 +158,37 @@ Operators: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `like`, `not_like`, `ilike`,
 `not_ilike`, `in`, `not_in`, `between`, `is_null`, and `knn` (pgvector). Logical
 keys: `AND`, `OR`, `NOT`.
 
+A value is written and compared as PostgreSQL reads the text given, the same in `insert`, `update`
+and every filter but `knn`, whose `query` is read as a list of floats before it is sent. So what
+`select` returned goes back as it is, but for a `json[]` or `jsonb[]` of more than one dimension:
+its list is written and compared as an array of one, each inner list a JSON value of it. A number
+inside a JSON value that PostgreSQL writes with a fraction or an exponent is read as the nearest double,
+exact to 15 significant digits, or as null past a double's range, and goes back as that.
+A value is first checked as the type of its column: one that is not of the type, such as `5.5`
+for an `integer`, a number for a date or time, or an offset for a `timestamp`, is refused with the name of the field. What PostgreSQL does
+not read, such as `true` for an `integer`, `"1e400"` for a `real`, a value past a column's range or
+a label an enum lacks, PostgreSQL refuses in its own words.
+
+A `numeric` is matched exactly by a string: `{ "amount": { "eq": "1234567890123.4567" } }`. JSON
+carries a number as a double, exact to 15 significant digits, so give a longer one as a string,
+in a write too.
+
+A `json` or `jsonb` column is compared by value: `{ "meta": { "eq": { "k": 1 } } }`,
+and a string is the JSON string, not JSON text. `order_by` puts both in the order
+PostgreSQL gives `jsonb`. An array or a `vector` is compared as a whole, with a list
+such as `select` returns: `{ "tags": { "eq": ["a", "b"] } }`.
+
+A null value is not compared with, inside `in`, `not_in` or `between` too: use `is_null` to match
+empty or filled fields.
+An operator set to `null` beside another one of the same field is not used. A field
+left with no operator, and an empty `AND`, `OR` or `NOT`, is refused, so a filter
+never matches more rows than it names.
+
 ### Vector search (pgvector)
 
 When a column is a `vector`, filter or order by similarity. Requires the
-`pgvector` extension enabled in the database.
+`pgvector` extension enabled in the database, in any schema the role has `USAGE`
+on, whether or not its `search_path` names it.
 
 ```jsonc
 { "embedding": { "knn": { "query": [0.1, 0.2, 0.3],
@@ -118,10 +196,17 @@ When a column is a `vector`, filter or order by similarity. Requires the
                           "threshold": 0.5 } } }
 ```
 
+A row matches when its distance is below `threshold`. The distance is the one pgvector's
+operator gives, and for `inner_product` that is the negative of the product: a threshold
+of `-0.8` matches the rows whose product is above `0.8`.
+
 ## Docker
 
 ```bash
 docker build -t tai42-mcp-dynamic-postgres .
-docker run --rm -e PG_HOST=... -e PG_DB=... -e PG_USER=... -e PG_PASSWORD=... \
+docker run -i --rm -e PG_HOST=... -e PG_DB=... -e PG_USER=... -e PG_PASSWORD=... \
   tai42-mcp-dynamic-postgres tai42-mcp-dynamic-postgres --readonly
 ```
+
+`-i` keeps stdin open for the `stdio` transport; without it the server reads the end
+of its input and stops at once.

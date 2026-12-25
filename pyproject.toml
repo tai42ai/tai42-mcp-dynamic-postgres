@@ -23,20 +23,28 @@ classifiers = [
 ]
 dependencies = [
     "click>=8.2.1",
-    "psycopg[binary,pool]>=3.2.9",
-    "python-dotenv>=1.1.1",
-    "pydantic-settings>=2.10.1",
-    "pydantic>=2.12",
-    "fastmcp>=3",
+    "psycopg[binary]>=3.2.9",
+    # Before 3.3.1 its wait for a connection drops a cancel that comes as the connection does.
+    "psycopg-pool>=3.3.1",
+    "pydantic-settings>=2.11.0",
+    "pydantic>=2.14",
+    "python-dotenv>=0.21.0",
+    "fastmcp>=3.0.1",
 ]
 
 [project.optional-dependencies]
 dev = [
+    # The tests cancel a call as the server does, with its cancel scope.
+    "anyio>=4",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
-    "ruff>=0.6",
-    "pyright>=1.1.390",
+    "ruff>=0.12",
+    "pyright>=1.1.407",
+    # Import layers of the package; duplicate code and dead code over all the Python files.
+    "import-linter>=2.18",
+    "jscpd>=5.4.4",
+    "vulture>=2.16",
     # Dev-only validators; the shipped package imports no tai42 code. The spec
     # test validates the authored tai-plugin.yml (kind: mcp-server, contract-less)
     # against PluginSpec from tai42-contract, and scans its mcp.env markers and
@@ -55,7 +63,7 @@ test-integration = [
 Homepage = "https://tai42.ai"
 Repository = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres"
 Issues = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres/issues"
-Changelog = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/tai42ai/tai42-mcp-dynamic-postgres/releases"
 
 [project.entry-points.console_scripts]
 tai42-mcp-dynamic-postgres = "tai42_mcp_dynamic_postgres.cli.main:main"
@@ -82,6 +90,8 @@ markers = [
 
 [tool.coverage.run]
 source = ["tai42_mcp_dynamic_postgres"]
+# The files the generator writes, in the folders of the tests, are imported as modules of the package.
+omit = ["*/*_tools.py"]
 
 [tool.coverage.report]
 fail_under = 97
@@ -135,17 +145,67 @@ convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 # These modules embed generated-tool source as string templates; their tool
-# docstrings are intentionally long single lines and must not be reflowed.
+# signatures and docstrings are intentionally long single lines and must not be reflowed.
 "src/tai42_mcp_dynamic_postgres/gen/builders/select_gen.py" = ["E501"]
 "src/tai42_mcp_dynamic_postgres/gen/builders/select_joined_gen.py" = ["E501"]
+"src/tai42_mcp_dynamic_postgres/gen/builders/select_text.py" = ["E501"]
 # Tests carry no size or complexity cap, and assert / exec / bind-all-interfaces
-# are legitimate inside the suite. Docstrings are not required on test helpers.
-"tests/**" = ["C901", "PLR0912", "PLR0915", "S101", "S102", "S104", "D"]
-# This CLI diagnostic reports offenders on stdout.
+# are legitimate inside the suite, and its passwords are made up. Docstrings are not required on test helpers.
+"tests/**" = ["C901", "PLR0912", "PLR0915", "S101", "S102", "S104", "S105", "S106", "D"]
+# It reports offenders on stdout.
 "scripts/check_file_size.py" = ["T201"]
+# It asks git, with fixed arguments.
+"scripts/version_only.py" = ["T201", "S603", "S607"]
+# They run the command of the package, with fixed arguments, in a process of its own.
+"tests/test_cli_runner.py" = ["S603"]
+"tests/test_integration_server.py" = ["S603"]
+# It runs jscpd, a tool of the environment, with fixed arguments, and prints what it finds.
+"scripts/check_duplicate_code.py" = ["T201", "S603"]
 "scripts/test_check_file_size.py" = ["S101", "C901", "PLR0912", "PLR0915", "D"]
+# A test is made of asserts, and its name says what a docstring would.
+"scripts/test_*.py" = ["S101", "D"]
+"scripts/test_version_only.py" = ["S603", "S607"]
 
 [tool.pyright]
-include = ["src"]
+# The tests are left out: they stand doubles in for typed objects and leave their helpers unannotated.
+include = ["src", "scripts"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
+
+[tool.importlinter]
+root_package = "tai42_mcp_dynamic_postgres"
+
+[[tool.importlinter.contracts]]
+name = "The command line sits above the generator, which sits above the app, the database and the settings"
+type = "layers"
+containers = ["tai42_mcp_dynamic_postgres"]
+exhaustive = true
+layers = ["cli", "gen", "core | tools", "database", "config"]
+
+[[tool.importlinter.contracts]]
+name = "Loading sits above generation and the tools' runtime, which are independent of each other"
+type = "layers"
+containers = ["tai42_mcp_dynamic_postgres.gen"]
+exhaustive = true
+layers = ["loader", "builders | templates", "schema | order", "filters", "column_values", "folder | joins | vector"]
+
+[tool.vulture]
+# The tests are scanned too: only generated code and the tests call the tools' runtime functions.
+paths = ["src", "scripts", "tests"]
+# pydantic calls the validators.
+ignore_decorators = ["@model_validator", "@field_validator"]
+ignore_names = [
+    # pydantic reads a model's configuration, and `model_dump` reads the filter operators.
+    "model_config",
+    "eq", "ne", "gt", "gte", "lt", "lte", "like", "not_like", "ilike", "not_ilike", "in_", "not_in", "between",
+    # pydantic hands a validator its class.
+    "cls",
+    # pydantic fills the fields of the tests' row models.
+    "qty",
+    # pydantic-settings calls these and hands them their sources.
+    "settings_customise_sources", "_load_env_vars", "dotenv_settings",
+    # pytest reads a module's marks and runs a fixture that is autouse or named by `usefixtures`.
+    "pytestmark", "own_settings", "acme", "interruptible", "table_per_type",
+    # A test double repeats the signature it stands in for.
+    "exc", "table_name",
+]

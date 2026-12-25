@@ -2,21 +2,25 @@
 
 from typing import Optional
 
-from tai42_mcp_dynamic_postgres.gen.builders.base_gen import Chunk, TableGen
+from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
+    TOOL_IMPORTS,
+    Chunk,
+    TableGen,
+    can_choose_rows,
+    column_values_source,
+)
 from tai42_mcp_dynamic_postgres.gen.schema.introspect import TableInfo
 
 _FUNC_PREFIX = "delete"
 
-_IMPORTS = """# This file is auto-generated. Do not edit manually.
-
-from typing import Optional
-from tai42_mcp_dynamic_postgres.core.app import mcp_app
-from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
+_IMPORTS = f"""{TOOL_IMPORTS}from tai42_mcp_dynamic_postgres.gen.templates.delete import delete_tmpl
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 
 """
 
 _TOOL_TEMPLATE = '''
+COLUMNS_{func_name} = {columns}
+
 @mcp_app.tool(tags={{"postgres"}})
 async def {func_name}(where: Optional[WhereFilter] = None) -> int:
     """
@@ -31,14 +35,15 @@ async def {func_name}(where: Optional[WhereFilter] = None) -> int:
         Number of rows deleted from the `{table}` table.
     """
 
-    return await delete_tmpl("{table}", {col_list}, where, allow_unfiltered={allow_unfiltered})
+    return await delete_tmpl("{table}", COLUMNS_{func_name}, where, allow_unfiltered={allow_unfiltered})
 '''
 
 
 class DeleteGen(TableGen):
-    """Emits a ``delete`` tool per writable table."""
+    """Emits a ``delete`` tool per table the role may delete from.
 
-    writable_only = True
+    One it may read no column of, to filter by, has a tool only where unfiltered deletes are allowed.
+    """
 
     def __init__(self, allow_unfiltered: bool = False) -> None:
         """Configure the generator, optionally allowing deletes with no WHERE filter."""
@@ -46,12 +51,14 @@ class DeleteGen(TableGen):
         self.allow_unfiltered = allow_unfiltered
 
     def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
-        """Build the delete tool code for ``table_info`` (no model)."""
+        """Build the delete tool code for ``table_info`` (no model), or None to skip it."""
+        if not (table_info.deletable and can_choose_rows(table_info, self.allow_unfiltered)):
+            return None
         tool_code = self.template.format(
             func_name=self.func_name(table_info.qualified),
             table=table_info.qualified,
-            # DELETE has no body columns, but WHERE may filter on any real column.
-            col_list=repr(self.col_names(table_info)),
+            # DELETE has no body columns, but WHERE may filter on any readable column.
+            columns=column_values_source((col.name, col) for col in table_info.readable),
             allow_unfiltered=repr(self.allow_unfiltered),
         )
         return "", tool_code  # No model needed for delete

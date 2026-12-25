@@ -1,4 +1,1 @@
-"""Host package for generated tool modules.
-
-Its search path is extended to the writable output directory at load time.
-"""
+"""Package under whose name the generated tool modules are loaded; their files stand in the folder of the start."""

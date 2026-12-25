@@ -6,7 +6,11 @@ from pydantic import BaseModel, Field, RootModel, model_validator
 
 
 class KnnOp(BaseModel):
-    """Vector nearest-neighbour operator: query vector, distance metric, and threshold."""
+    """Keeps the rows whose distance to the query vector is below the threshold.
+
+    The distance of ``inner_product`` is the negative of the inner product: a threshold of -0.8 keeps the rows
+    whose inner product is above 0.8.
+    """
 
     model_config = {"extra": "forbid"}
 
@@ -68,8 +72,9 @@ class WhereFilter(RootModel[Union[LogicalFilter, Dict[str, FilterOp]]]):
     @classmethod
     def reject_mixed_logical_and_field(cls, data: Any) -> Any:
         """Reject an object mixing logical keys with field filters at the same level."""
-        # A filter is either logical (AND/OR/NOT) or field filters, never both;
-        # mixing would resolve to the logical branch and silently drop the fields.
+        # A filter is either logical (AND/OR/NOT) or field filters, never both. The logical
+        # member of the union refuses a mix without saying what is wrong; the map of fields
+        # takes one where what stands under the logical key reads as operators.
         if isinstance(data, dict):
             data = cast("dict[str, Any]", data)
             keys = set(data.keys())

@@ -15,6 +15,17 @@ _DIRECTIONS: Dict[str, sql.SQL] = {"ASC": sql.SQL("ASC"), "DESC": sql.SQL("DESC"
 _NULLS: Dict[str, sql.SQL] = {"FIRST": sql.SQL("NULLS FIRST"), "LAST": sql.SQL("NULLS LAST")}
 
 
+def _direction(item: OrderByItem) -> str:
+    """Return the direction of ``item``: its own, or the one its ``knn`` gives. Two that differ raise."""
+    given = {key.direction for key in (item, item.knn) if key is not None and "direction" in key.model_fields_set}
+    if len(given) > 1:
+        raise ValueError(
+            f"The order_by item on {item.field!r} has two directions, {item.direction} on the item and "
+            "another in its `knn`. Give one."
+        )
+    return given.pop() if given else item.direction
+
+
 def build_order_by_clause(
     order_by: Optional[List[OrderByItem]],
     resolver: ColumnResolver,
@@ -34,14 +45,14 @@ def build_order_by_clause(
     for item in order_by:
         if item.field not in resolver:
             raise ValueError(f"Unknown order_by field {item.field!r}. Allowed fields: {sorted(resolver)}")
-        ident = resolver[item.field]
+        ident = resolver[item.field].comparable
         part: sql.Composable
         if item.knn:
             knn = item.knn
-            part = sql.SQL("{} {} (%s)::vector {}").format(ident, KNN_OPS[knn.distance], _DIRECTIONS[knn.direction])
+            part = sql.SQL("{} {} (%s)::vector {}").format(ident, KNN_OPS[knn.distance], _DIRECTIONS[_direction(item)])
             order_params.append(vector_literal(knn.query))
         else:
-            part = sql.SQL("{} {}").format(ident, _DIRECTIONS[item.direction])
+            part = sql.SQL("{} {}").format(ident, _DIRECTIONS[_direction(item)])
         if item.nulls:
             part = part + sql.SQL(" ") + _NULLS[item.nulls]
         parts.append(part)

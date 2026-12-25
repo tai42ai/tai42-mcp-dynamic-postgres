@@ -10,6 +10,7 @@ import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
 MAX_SOURCE_LINES = 800
 SOURCE_DIRS = ("src", "scripts")
 
@@ -29,12 +30,13 @@ def count_lines(path: Path) -> int:
 
 
 def python_sources(source_dirs: Iterable[Path]) -> Iterator[Path]:
-    """Yield every non-test ``.py`` file under the given source directories."""
+    """Yield every non-test ``.py`` file under the given source directories; one that is not there raises."""
     for base in source_dirs:
-        if not base.exists():
-            continue
+        if not base.is_dir():
+            raise FileNotFoundError(f"no source directory at {base}")
         for path in sorted(base.rglob("*.py")):
-            if not is_test_file(path):
+            # The folders above the source directory say nothing of the module.
+            if not is_test_file(path.relative_to(base)):
                 yield path
 
 
@@ -50,11 +52,10 @@ def oversized_modules(source_dirs: Iterable[Path], max_lines: int) -> list[tuple
 
 def main() -> int:
     """Report oversized modules and return a non-zero exit code if any exist."""
-    root = Path(__file__).resolve().parent.parent
-    source_dirs = [root / name for name in SOURCE_DIRS]
+    source_dirs = [ROOT / name for name in SOURCE_DIRS]
     offenders = oversized_modules(source_dirs, MAX_SOURCE_LINES)
     for path, lines in offenders:
-        rel = path.relative_to(root)
+        rel = path.relative_to(ROOT)
         print(f"{rel}: {lines} lines exceeds the {MAX_SOURCE_LINES}-line limit")
     if offenders:
         return 1

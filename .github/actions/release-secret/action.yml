@@ -1,0 +1,40 @@
+name: release secret
+description: Say whether a secret the release needs is set. A fork without it skips the step; elsewhere it is an error.
+
+inputs:
+  name:
+    description: Name of the secret, for the messages.
+    required: true
+  value:
+    description: The secret itself, empty where it is not set.
+    required: true
+
+  without:
+    description: What a fork without the secret gets, for the message.
+    required: true
+
+outputs:
+  present:
+    description: "`true` where the secret is set."
+    value: ${{ steps.check.outputs.present }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        VALUE: ${{ inputs.value }}
+        WITHOUT: ${{ inputs.without }}
+        FORK: ${{ github.event.repository.fork }}
+      run: |
+        if [[ -n "$VALUE" ]]; then
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        elif [[ "$FORK" == true ]]; then
+          echo "present=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::$NAME is not set in this fork: $WITHOUT"
+        else
+          echo "::error::the secret $NAME is not set"
+          exit 1
+        fi

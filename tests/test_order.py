@@ -1,13 +1,11 @@
+from typing import Any
+
 import pytest
 
+from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.builder import resolver_from_columns
 from tai42_mcp_dynamic_postgres.gen.order.builder import build_order_by_clause
 from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
-
-
-@pytest.fixture
-def resolver():
-    return resolver_from_columns(["id", "name", "embedding"])
 
 
 def test_empty_order_returns_none(resolver):
@@ -63,3 +61,34 @@ def test_nulls_on_knn_order(resolver):
     sql, params = build_order_by_clause([item], resolver)
     assert sql.as_string(None) == 'ORDER BY "embedding" <-> (%s)::vector DESC NULLS LAST'
     assert params == ["[1.0,2.0]"]
+
+
+@pytest.mark.parametrize(
+    ("on_item", "in_knn", "used"),
+    [({"direction": "DESC"}, {}, "DESC"), ({}, {"direction": "DESC"}, "DESC"), ({}, {}, "ASC")]
+    + [({"direction": way}, {"direction": way}, way) for way in ("ASC", "DESC")],
+)
+def test_the_direction_of_a_knn_item_counts_wherever_it_is_given(resolver, on_item, in_knn, used):
+    item = OrderByItem(field="embedding", knn={"query": [1.0], **in_knn}, **on_item)
+    sql, _ = build_order_by_clause([item], resolver)
+    assert sql.as_string(None) == f'ORDER BY "embedding" <-> (%s)::vector {used}'
+
+
+@pytest.mark.parametrize(
+    ("form", "compared"),
+    [
+        ("json", "NULLIF(\"c\"::jsonb, 'null')"),
+        ("jsonb", "NULLIF(\"c\", 'null')"),
+        ("json_array", "array_replace(\"c\"::jsonb[], 'null', NULL)"),
+    ],
+)
+def test_a_json_column_is_ordered_by_what_the_filters_compare(form, compared):
+    resolver = resolver_from_columns({"c": ColumnValue(Any, form)})
+    sql, _ = build_order_by_clause([OrderByItem(field="c")], resolver)
+    assert sql.as_string(None) == f"ORDER BY {compared} ASC"
+
+
+def test_two_directions_that_differ_raise(resolver):
+    item = OrderByItem(field="embedding", direction="DESC", knn={"query": [1.0], "direction": "ASC"})
+    with pytest.raises(ValueError, match="two directions"):
+        build_order_by_clause([item], resolver)
