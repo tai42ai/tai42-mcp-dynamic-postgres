@@ -1,7 +1,6 @@
 """End-to-end CRUD tests against a real PostgreSQL instance.
 
-Marked `integration`: they need Docker and the `test-integration` extra, and fail
-without either. Run with: pytest -m integration
+Marked `integration`: they need Docker, and fail without it. Run with: pytest -m integration
 """
 
 import datetime
@@ -263,7 +262,7 @@ async def test_native_types_roundtrip(db):
             given_row(
                 columns,
                 uid=the_uid,
-                ts=datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc),
+                ts=datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
                 d=datetime.date(2024, 1, 2),
                 amount=Decimal("12.34"),
                 meta={"k": 1},
@@ -496,8 +495,8 @@ async def test_two_tables_that_refer_to_each_other_are_joined_on_the_first_key_b
     )
     for group in (["app.parent", "app.child"], ["app.child", "app.parent"]):
         async with served(select_joined=[group]) as call:
-            tool = call.tools[f"select_joined_app_{'_'.join(name.removeprefix('app.') for name in group)}"]
-            assert f"Joined on: {joined_on}." in tool.description
+            tool = f"select_joined_app_{'_'.join(name.removeprefix('app.') for name in group)}"
+            assert f"Joined on: {joined_on}." in call.description(tool)
 
 
 @pytest.mark.usefixtures("db")
@@ -529,7 +528,7 @@ async def test_a_joined_table_is_joined_on_its_key_with_every_table_before_it():
     ):
         async with served(select_joined=[[tables[name] for name in names]]) as call:
             tool = f"select_joined_app_{'_'.join(names)}"
-            assert f", {joined_on}." in call.tools[tool].description
+            assert f", {joined_on}." in call.description(tool)
             fields = [f"app_{name}_id" for name in names]
             rows = await call(tool, order_by=[{"field": field} for field in fields])
             assert [tuple(row[field] for field in fields) for row in rows] == expected
@@ -609,7 +608,7 @@ async def test_a_column_whose_not_null_is_not_validated_is_read_with_its_nulls_a
         rows = [{"key": 1, "n": None, "m": 1}, {"key": 2, "n": 5, "m": 2}]
         assert await call("select_app_t", order_by=[{"field": "key"}]) == rows
         assert await call("select_app_t", where={"n": {"is_null": True}}) == rows[:1]
-        columns = call.tools["select_app_t"].outputSchema["properties"]["result"]["items"]["properties"]
+        columns = call.returned_columns("select_app_t")
         assert [name for name, column in columns.items() if "null" in str(column)] == ["n"]
         assert call.tools["insert_app_t"].inputSchema["properties"]["params"]["items"]["required"] == ["key", "n", "m"]
         with pytest.raises(ToolError, match=r"data\.n\n +Input should be a valid integer"):
@@ -618,7 +617,7 @@ async def test_a_column_whose_not_null_is_not_validated_is_read_with_its_nulls_a
 
     await run_sql("ALTER TABLE app.t VALIDATE CONSTRAINT filled")
     async with served() as call:
-        columns = call.tools["select_app_t"].outputSchema["properties"]["result"]["items"]["properties"]
+        columns = call.returned_columns("select_app_t")
         assert "null" not in str(columns["n"])
 
 
@@ -644,7 +643,7 @@ async def test_a_column_is_never_null_only_where_every_table_read_through_its_ow
     async with served() as call:
 
         def may_be_null(table):
-            columns = call.tools[f"select_app_{table}"].outputSchema["properties"]["result"]["items"]["properties"]
+            columns = call.returned_columns(f"select_app_{table}")
             return [name for name, column in columns.items() if "null" in str(column)]
 
         for table in ("top", "middle", "leaf"):

@@ -6,7 +6,8 @@ SELECT_SIGNATURE = """
 COLUMNS_{func_name} = {columns}
 
 @mcp_app.tool(tags={{"postgres"}})
-async def {func_name}(where: Optional[WhereFilter] = None, order_by: Optional[List[OrderByItem]] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> List[{model_name}]:
+async def {func_name}(where: Optional[WhereFilter] = None, order_by: Optional[List[OrderByItem]] = None, \
+limit: Optional[int] = None, offset: Optional[int] = None) -> List[{model_name}]:
 """
 
 

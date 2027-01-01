@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, NamedTuple
 
 from tai42_mcp_dynamic_postgres.database.connection import cursor
 from tai42_mcp_dynamic_postgres.gen.column_values import ValueForm
@@ -19,7 +19,7 @@ class ColumnInfo(NamedTuple):
     # text COLLATE "C".
     declared_as: str
     # The form in which its values are bound; None where they are bound as text.
-    form: Optional[ValueForm]
+    form: ValueForm | None
     # Column has a database default (incl. serial/identity), so it is omittable
     # on insert and the default applies when omitted.
     has_default: bool
@@ -40,10 +40,10 @@ class TableInfo:
     name: str
     # pg_class.relkind: 'r' ordinary, 'p' partitioned, 'v' view, 'm' matview.
     kind: str
-    columns: List[ColumnInfo]
+    columns: list[ColumnInfo]
     # Primary-key column names in key order; empty when the relation has no PK or
     # one the role may not read whole.
-    primary_key: List[str]
+    primary_key: list[str]
     # Whether the role holds DELETE on the relation.
     may_delete: bool
 
@@ -59,17 +59,17 @@ class TableInfo:
         return self.kind in ("r", "p")
 
     @property
-    def readable(self) -> List[ColumnInfo]:
+    def readable(self) -> list[ColumnInfo]:
         """Columns a SELECT, and the WHERE of any statement, may name."""
         return [col for col in self.columns if col.readable]
 
     @property
-    def insertable(self) -> List[ColumnInfo]:
+    def insertable(self) -> list[ColumnInfo]:
         """Columns an INSERT may give a value for."""
         return [col for col in self.columns if self.writable and col.insertable]
 
     @property
-    def updatable(self) -> List[ColumnInfo]:
+    def updatable(self) -> list[ColumnInfo]:
         """Columns an UPDATE may set."""
         return [col for col in self.columns if self.writable and col.updatable]
 
@@ -81,7 +81,7 @@ class TableInfo:
 
 # A foreign key as (table, [columns], ref_table, [ref_columns]); columns are
 # ordered to line up positionally, so composite keys join correctly.
-ForeignKey = Tuple[str, List[str], str, List[str]]
+ForeignKey = tuple[str, list[str], str, list[str]]
 
 # Names are written into the generated source, in its string literals and as the end of its Python names, so one with a
 # quote, a space, a semicolon or any other sign never reaches it. No Python name there is a table's or column's alone:
@@ -206,9 +206,9 @@ _FK_QUERY = """
 """
 
 
-def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
+def _assemble_tables(rows: list[tuple[Any, ...]]) -> dict[str, TableInfo]:
     """Build the tables, without their primary keys, from the rows of the column query."""
-    tables: Dict[str, TableInfo] = {}
+    tables: dict[str, TableInfo] = {}
     for row in rows:
         schema, table, kind, may_delete, column, col_type, collation, *facts = row
         is_enum, notnull, never_null, has_default, *rights = facts
@@ -243,7 +243,7 @@ def _assemble_tables(rows: List[Tuple[Any, ...]]) -> Dict[str, TableInfo]:
     return tables
 
 
-async def introspect_schema() -> Tuple[Dict[str, TableInfo], List[ForeignKey]]:
+async def introspect_schema() -> tuple[dict[str, TableInfo], list[ForeignKey]]:
     """Read what the connected role may use of the live schema and return ``(tables, foreign_keys)``.
 
     ``tables`` maps ``schema.table`` to its :class:`TableInfo` (columns in
@@ -255,7 +255,7 @@ async def introspect_schema() -> Tuple[Dict[str, TableInfo], List[ForeignKey]]:
         tables = _assemble_tables(await cur.fetchall())
         readable = {(key, col.name) for key, info in tables.items() for col in info.readable}
 
-        primary_keys: Dict[str, List[str]] = {}
+        primary_keys: dict[str, list[str]] = {}
         await cur.execute(_PK_QUERY)
         for schema, table, column in await cur.fetchall():
             primary_keys.setdefault(f"{schema}.{table}", []).append(column)
@@ -266,7 +266,7 @@ async def introspect_schema() -> Tuple[Dict[str, TableInfo], List[ForeignKey]]:
         # Constraint names are unique only per table, so group by
         # ``(schema, table, conname)`` — not ``conname`` alone — to keep same-named
         # constraints on different tables separate.
-        fk_groups: Dict[Tuple[str, str, str], ForeignKey] = {}
+        fk_groups: dict[tuple[str, str, str], ForeignKey] = {}
         await cur.execute(_FK_QUERY)
         for conname, schema, table, column, ref_schema, ref_table, ref_column in await cur.fetchall():
             _, cols, _, ref_cols = fk_groups.setdefault(

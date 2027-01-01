@@ -15,7 +15,7 @@ as quoted `psycopg.sql.Identifier` values; values are always bound parameters.
   for any new filter/order/operator path, including a rejection test.
 - **Fail loudly.** Errors must propagate. Do not swallow exceptions, silently
   drop input, or fall back in a way that hides a failure.
-- **Typed package** (`py.typed`). Pyright runs clean in strict mode.
+- **Typed package** (`py.typed`). Pyright runs clean in strict mode over `src/` and `scripts/`.
 - **Changes to the tool contract or CLI** (tool signatures, generated behavior,
   environment variables, flags) are called out explicitly in the PR description,
   since they affect how users integrate.
@@ -67,16 +67,22 @@ The project uses [uv](https://docs.astral.sh/uv/) and requires Python 3.13+.
 All of these must pass before a PR is merged; CI runs them on every push.
 
 ```bash
-uv venv --python 3.13
-uv pip install --no-sources --editable ".[dev,test-integration]"
+uv sync --locked --python 3.13 --extra dev
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
-uv run --no-sync python scripts/check_file_size.py
 uv run --no-sync pyright
+uv run --no-sync lint-imports           # import layers
+uv run --no-sync vulture                # unused code
+python3 .tai42-lint/check_import_cycles.py  # circular imports
 uv run --no-sync pytest --cov --cov-report=term-missing                 # unit tests
-bash scripts/whole_repo_checks.sh       # duplicates, import layers, guarded doors, dead code
+bash scripts/whole_repo_checks.sh       # duplicate names, guarded doors
 uv run --no-sync pytest -m integration  # tests against a real PostgreSQL (needs Docker)
 ```
+
+CI also scans for unused code with the tests left out, and for repeated code with jscpd on
+`.tai42-lint/jscpd.json`. The files of `.tai42-lint/` are a copy of tai42-lint's and are never
+edited by hand. A name that only a framework or the generated code reads goes into
+`[tool.vulture]` of `pyproject.toml` with its reason.
 
 `scripts/whole_repo_checks.sh` fails on anything it finds and says what to do about it.
 `GOES_ON_BY_DESIGN` in `tests/test_every_door.py` names the error handlers that are right

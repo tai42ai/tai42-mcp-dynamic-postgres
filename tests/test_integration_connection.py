@@ -21,7 +21,9 @@ async def begun_beside_a_cancel(turns):
         await free.wait()
 
     async def work(_cur):
-        begun.append(bool(asyncio.current_task().cancelling()))
+        running = asyncio.current_task()
+        assert running is not None
+        begun.append(bool(running.cancelling()))
 
     holder = asyncio.create_task(run_read(hold))
     await held.wait()

@@ -1,6 +1,6 @@
 """Shared executor for the generated tools that write the rows a filter selects."""
 
-from typing import Any, List, Optional
+from typing import Any
 
 from psycopg import AsyncCursor, sql
 
@@ -12,10 +12,10 @@ from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 async def run_filtered_write(
     action: str,
     query: sql.Composed,
-    values: List[Any],
+    values: list[Any],
     table: str,
     resolver: ColumnResolver,
-    where: Optional[WhereFilter],
+    where: WhereFilter | None,
     allow_unfiltered: bool,
 ) -> int:
     """Append the WHERE clause to a base UPDATE or DELETE, execute it, and return the row count.

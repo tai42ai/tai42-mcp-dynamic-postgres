@@ -1,6 +1,7 @@
 """Runtime helper backing the generated ``insert`` tools."""
 
-from typing import Any, List, Optional, Sequence, Tuple, Type, Union
+from collections.abc import Sequence
+from typing import Any, overload
 
 from psycopg import AsyncCursor, sql
 from pydantic import BaseModel
@@ -10,13 +11,30 @@ from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues, given_val
 from tai42_mcp_dynamic_postgres.gen.templates.rows import rows_as
 
 
+@overload
+async def insert_tmpl[Key: BaseModel](
+    table: str,
+    columns: ColumnValues,
+    rows: Sequence[BaseModel],
+    raise_on_conflict: bool = True,
+    *,
+    key: type[Key],
+) -> list[Key]: ...
+@overload
 async def insert_tmpl(
     table: str,
     columns: ColumnValues,
     rows: Sequence[BaseModel],
     raise_on_conflict: bool = True,
-    key: Optional[Type[BaseModel]] = None,
-) -> Union[List[BaseModel], int]:
+    key: None = None,
+) -> int: ...
+async def insert_tmpl[Key: BaseModel](
+    table: str,
+    columns: ColumnValues,
+    rows: Sequence[BaseModel],
+    raise_on_conflict: bool = True,
+    key: type[Key] | None = None,
+) -> list[Key] | int:
     """Insert rows, returning the primary key of each as a ``key``.
 
     A column that a row does not give is written as ``DEFAULT``, which is ``NULL``
@@ -29,8 +47,8 @@ async def insert_tmpl(
         return [] if key else 0
     key_columns = [field.alias or name for name, field in key.model_fields.items()] if key else []
 
-    params: List[Any] = []
-    row_sqls: List[sql.Composable] = []
+    params: list[Any] = []
+    row_sqls: list[sql.Composable] = []
     for row in rows:
         bound = {col: columns[col].bind(value) for col, value in given_values(row).items()}
         params.extend(bound[col] for col in columns if col in bound)
@@ -48,7 +66,7 @@ async def insert_tmpl(
     if key_columns:
         query = query + sql.SQL(" RETURNING ") + sql.SQL(", ").join(sql.Identifier(col) for col in key_columns)
 
-    async def write(cur: AsyncCursor[Any]) -> Tuple[int, List[Any]]:
+    async def write(cur: AsyncCursor[Any]) -> tuple[int, list[Any]]:
         await cur.execute(query, params)
         return cur.rowcount, await cur.fetchall() if key else []
 

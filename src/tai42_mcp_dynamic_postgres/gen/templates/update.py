@@ -1,7 +1,5 @@
 """Runtime helper backing the generated ``update`` tools."""
 
-from typing import Optional
-
 from psycopg import sql
 from pydantic import BaseModel
 
@@ -16,7 +14,7 @@ async def update_tmpl(
     columns: ColumnValues,
     written: ColumnValues,
     data: BaseModel,
-    where: Optional[WhereFilter] = None,
+    where: WhereFilter | None = None,
     allow_unfiltered: bool = False,
 ) -> int:
     """Update rows of ``table`` with the fields set on ``data`` and return the row count.

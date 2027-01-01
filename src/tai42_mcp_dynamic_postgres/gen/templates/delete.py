@@ -1,7 +1,5 @@
 """Runtime helper backing the generated ``delete`` tools."""
 
-from typing import Optional
-
 from psycopg import sql
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValues
@@ -15,7 +13,7 @@ _DELETE_SQL_TEMPLATE = "DELETE FROM {table}"
 async def delete_tmpl(
     table: str,
     columns: ColumnValues,
-    where: Optional[WhereFilter] = None,
+    where: WhereFilter | None = None,
     allow_unfiltered: bool = False,
 ) -> int:
     """Delete rows from ``table`` matching ``where`` and return the row count.

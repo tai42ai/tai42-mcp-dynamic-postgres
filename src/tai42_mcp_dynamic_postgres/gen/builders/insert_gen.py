@@ -1,7 +1,5 @@
 """Generator for the per-table ``insert`` tool and its row model."""
 
-from typing import List, Optional, Tuple
-
 from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
     TOOL_IMPORTS,
     Chunk,
@@ -52,14 +50,14 @@ class InsertGen(TableGen):
     One with no column left for the tool to give a value has none.
     """
 
-    def __init__(self, ignore_columns: Optional[List[str]] = None) -> None:
+    def __init__(self, ignore_columns: list[str] | None = None) -> None:
         """Configure the generator, excluding ``ignore_columns`` from the insert model.
 
         With none given, an ``id`` column that the database fills is excluded.
         """
         super().__init__(_FUNC_PREFIX, _IMPORTS, _TOOL_TEMPLATE, ignore_columns)
 
-    def _key_model(self, table_info: TableInfo) -> Tuple[str, str, str, str]:
+    def _key_model(self, table_info: TableInfo) -> tuple[str, str, str, str]:
         """Return the name and source of the primary key's row model, the tool's return type and its description.
 
         A table with no key has no model: the tool returns the row count.
@@ -86,7 +84,7 @@ class InsertGen(TableGen):
         )
         return model_name, model_code, f"List[{model_name}]", doc
 
-    def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
+    def generate_tool(self, table_info: TableInfo) -> Chunk | None:
         """Build the insert model and tool code for ``table_info``, or None to skip it."""
         insert_columns = [
             col for col in self.included(table_info.insertable) if self.ignore_columns or not _is_filled_id(col)

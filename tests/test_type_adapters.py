@@ -3,11 +3,11 @@ types, each without the other. The connection is stubbed.
 """
 
 import datetime
-from contextlib import asynccontextmanager
-from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import psycopg
 import pytest
+from psycopg import AsyncConnection, AsyncCursor
 from psycopg.adapt import AdaptersMap
 from psycopg.pq import Format
 
@@ -29,26 +29,13 @@ class _FakeAdapters:
         self.loaders.append((oid, loader))
 
 
-class _FakeAdaptConn:
-    """A connection of a database whose catalogue answers ``vector_type`` for the pgvector type."""
-
-    def __init__(self, vector_type=None):
-        self.adapters = _FakeAdapters()
-        self.vector_type = vector_type
-
-    @asynccontextmanager
-    async def transaction(self):
-        yield
-
-    @asynccontextmanager
-    async def cursor(self, **_options):
-        yield self
-
-    async def execute(self, _query):
-        pass
-
-    async def fetchone(self):
-        return self.vector_type
+def _connection_of_a_vector_type(vector_type=None):
+    """Return a connection of a database whose catalogue answers ``vector_type`` for the pgvector type."""
+    conn = MagicMock(spec=AsyncConnection, adapters=_FakeAdapters())
+    conn.cursor.return_value.__aenter__.return_value = AsyncMock(
+        spec=AsyncCursor, fetchone=AsyncMock(return_value=vector_type)
+    )
+    return conn
 
 
 def _without_text_types(monkeypatch):
@@ -62,7 +49,7 @@ async def test_a_database_without_pgvector_gets_no_vector_loader_and_no_warning(
     from tai42_mcp_dynamic_postgres.database.type_adapters import register_types_loaders
 
     _without_text_types(monkeypatch)
-    conn = _FakeAdaptConn()
+    conn = _connection_of_a_vector_type()
     await register_types_loaders(conn)
     assert conn.adapters.loaders == []
     assert caplog.records == []
@@ -72,26 +59,16 @@ async def test_the_vector_type_is_loaded_as_a_list(monkeypatch):
     from tai42_mcp_dynamic_postgres.database.type_adapters import VectorLoader, register_types_loaders
 
     _without_text_types(monkeypatch)
-    conn = _FakeAdaptConn(vector_type=(4242, None))
+    conn = _connection_of_a_vector_type((4242, None))
     await register_types_loaders(conn)
     assert conn.adapters.loaders == [(4242, VectorLoader)]
 
 
-class _CatalogueConn:
-    """A connection with psycopg's own adapters, of a database with one enum."""
-
-    def __init__(self):
-        self.adapters = AdaptersMap(psycopg.adapters)
-
-    @asynccontextmanager
-    async def transaction(self):
-        yield
-
-    async def execute(self, _query):
-        async def fetchall():
-            return [("mood", 4242, 4243)]
-
-        return SimpleNamespace(fetchall=fetchall)
+def _connection_of_an_enum():
+    """Return a connection with psycopg's own adapters, of a database with one enum."""
+    conn = MagicMock(spec=AsyncConnection, adapters=AdaptersMap(psycopg.adapters))
+    conn.execute.return_value = AsyncMock(spec=AsyncCursor, fetchall=AsyncMock(return_value=[("mood", 4242, 4243)]))
+    return conn
 
 
 @pytest.mark.parametrize(
@@ -110,8 +87,9 @@ class _CatalogueConn:
 async def test_a_value_is_text_where_python_has_none_for_it(sql_type, text, loaded):
     from tai42_mcp_dynamic_postgres.database.text_types import register_text_types
 
-    conn = _CatalogueConn()
+    conn = _connection_of_an_enum()
     await register_text_types(conn)
     oid = conn.adapters.types[sql_type].oid
     loader = conn.adapters.get_loader(oid, Format.TEXT) or conn.adapters.get_loader(0, Format.TEXT)
+    assert loader is not None
     assert loader(oid).load(text) == loaded

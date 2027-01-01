@@ -7,6 +7,7 @@ stubbed throughout.
 
 import asyncio
 import logging
+from functools import partial
 
 import pytest
 from anyio import CancelScope
@@ -264,7 +265,8 @@ async def test_a_cancelled_call_leaves_at_once_and_the_pool_closes_after_its_wor
         order.append("closed")
 
     (await fake_pool.get_connection_pool()).close = close
-    assert await cancelled_at_its_wait(getattr(fake_pool, door), lambda *events: ends_in_three_steps(*events, order))
+    work = partial(ends_in_three_steps, steps=order)
+    assert await cancelled_at_its_wait(getattr(fake_pool, door), work)
     assert order == []
     await fake_pool.close_connection_pool()
     assert order == [0, 1, 2, "closed"]

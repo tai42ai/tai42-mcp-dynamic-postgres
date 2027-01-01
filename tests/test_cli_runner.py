@@ -256,7 +256,9 @@ async def test_the_server_gives_its_own_name_and_version():
     from tai42_mcp_dynamic_postgres.core.app import mcp_app
 
     async with Client(mcp_app) as client:
-        served = client.initialize_result.serverInfo
+        initialized = client.initialize_result
+    assert initialized is not None
+    served = initialized.serverInfo
     assert served.name == "tai42-mcp-dynamic-postgres"
     assert served.version == version("tai42-mcp-dynamic-postgres")
 

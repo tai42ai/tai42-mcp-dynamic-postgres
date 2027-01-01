@@ -1,6 +1,7 @@
 """Build parameterized SQL WHERE clauses from :class:`WhereFilter` payloads."""
 
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from collections.abc import Iterable
+from typing import Any, NamedTuple
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -13,7 +14,7 @@ from tai42_mcp_dynamic_postgres.gen.vector import KNN_OPS, vector_literal
 
 # Comparison operators that map directly to `<column> <op> %s`. Values are
 # pre-built from string literals so they are never assembled from runtime text.
-_COMPARISON_OPS: Dict[str, sql.SQL] = {
+_COMPARISON_OPS: dict[str, sql.SQL] = {
     "eq": sql.SQL("="),
     "ne": sql.SQL("!="),
     "gt": sql.SQL(">"),
@@ -41,12 +42,12 @@ _NULL_NOT_COMPARED = (
 
 # A JSON null is a null: a caller reads both as null. ``json`` has neither a comparison nor an order; a ``json`` value
 # that ``jsonb`` cannot hold is null-tested by its type, uncast.
-_COMPARED_AS: Dict[ValueForm, sql.SQL] = {
+_COMPARED_AS: dict[ValueForm, sql.SQL] = {
     "json": sql.SQL("NULLIF({}::jsonb, 'null')"),
     "jsonb": sql.SQL("NULLIF({}, 'null')"),
     "json_array": sql.SQL("array_replace({}::jsonb[], 'null', NULL)"),
 }
-_NULL_TESTED_BY: Dict[ValueForm, sql.SQL] = {
+_NULL_TESTED_BY: dict[ValueForm, sql.SQL] = {
     "json": sql.SQL("NULLIF(json_typeof({}), 'null')"),
     "jsonb": _COMPARED_AS["jsonb"],
 }
@@ -78,7 +79,7 @@ class Column(NamedTuple):
 # A resolver maps an agent-facing field name to the column it is allowed
 # to reference. A field absent from the resolver is rejected, so column names
 # never reach the query as raw, unescaped text.
-ColumnResolver = Dict[str, Column]
+ColumnResolver = dict[str, Column]
 
 
 def resolver_from_columns(columns: ColumnValues) -> ColumnResolver:
@@ -114,15 +115,15 @@ def _pattern_operand(field: str, operator: str, column: Column, value: str) -> A
         ) from error
 
 
-def _operands(field: str, column: Column, items: List[Any]) -> List[Any]:
+def _operands(field: str, column: Column, items: list[Any]) -> list[Any]:
     """Return ``items`` as they are bound. A null among them would leave the list matching no row, or too few."""
     if any(item is None for item in items):
         raise ValueError(f"The filter on {field!r} holds a null in its list. {_NULL_NOT_COMPARED}")
     return [column.operand(item) for item in items]
 
 
-def _render_condition(field: str, column: Column, condition: FilterOp, params: List[Any]) -> List[sql.Composable]:
-    clauses: List[sql.Composable] = []
+def _render_condition(field: str, column: Column, condition: FilterOp, params: list[Any]) -> list[sql.Composable]:
+    clauses: list[sql.Composable] = []
     ident = column.comparable
     for operator, value in condition.model_dump(exclude_none=True, by_alias=True).items():
         if operator == "knn":
@@ -154,19 +155,19 @@ def _render_condition(field: str, column: Column, condition: FilterOp, params: L
     return clauses
 
 
-def _build_logical(logical: LogicalFilter, resolver: ColumnResolver) -> Tuple[sql.Composable, List[Any]]:
+def _build_logical(logical: LogicalFilter, resolver: ColumnResolver) -> tuple[sql.Composable, list[Any]]:
     """Render an AND/OR/NOT node, recursing into each subfilter via ``_build``.
 
     Each present combinator becomes a parenthesized group; the groups are ANDed
     together. A null combinator is not used; an empty one raises.
     """
-    params: List[Any] = []
-    groups: List[sql.Composable] = []
+    params: list[Any] = []
+    groups: list[sql.Composable] = []
 
-    def add_group(joiner: sql.SQL, subfilters: List[WhereFilter]) -> None:
+    def add_group(joiner: sql.SQL, subfilters: list[WhereFilter]) -> None:
         if not subfilters:
             raise ValueError(_EMPTY_FILTER)
-        parts: List[sql.Composable] = []
+        parts: list[sql.Composable] = []
         for sub in subfilters:
             clause, sub_params = _build(sub, resolver)
             params.extend(sub_params)
@@ -188,13 +189,13 @@ def _build_logical(logical: LogicalFilter, resolver: ColumnResolver) -> Tuple[sq
 
 
 def _build_field_conditions(
-    field_map: Dict[str, FilterOp], resolver: ColumnResolver
-) -> Tuple[sql.Composable, List[Any]]:
+    field_map: dict[str, FilterOp], resolver: ColumnResolver
+) -> tuple[sql.Composable, list[Any]]:
     """Render a field -> condition map into ANDed comparison clauses."""
     if not field_map:
         raise ValueError(_EMPTY_FILTER)
-    params: List[Any] = []
-    clauses: List[sql.Composable] = []
+    params: list[Any] = []
+    clauses: list[sql.Composable] = []
     for field, condition in field_map.items():
         column = _resolve(field, resolver)
         try:
@@ -209,7 +210,7 @@ def _build_field_conditions(
     return sql.SQL(" AND ").join(clauses), params
 
 
-def _build(op: WhereFilter, resolver: ColumnResolver) -> Tuple[sql.Composable, List[Any]]:
+def _build(op: WhereFilter, resolver: ColumnResolver) -> tuple[sql.Composable, list[Any]]:
     inner = op.root
     if isinstance(inner, LogicalFilter):
         return _build_logical(inner, resolver)
@@ -217,9 +218,7 @@ def _build(op: WhereFilter, resolver: ColumnResolver) -> Tuple[sql.Composable, L
     return _build_field_conditions(inner, resolver)
 
 
-def build_where_clause(
-    op: Optional[WhereFilter], resolver: ColumnResolver
-) -> Tuple[Optional[sql.Composable], List[Any]]:
+def build_where_clause(op: WhereFilter | None, resolver: ColumnResolver) -> tuple[sql.Composable | None, list[Any]]:
     """Build a parameterized WHERE clause from a validated filter tree.
 
     Column names are emitted only as quoted SQL identifiers drawn from

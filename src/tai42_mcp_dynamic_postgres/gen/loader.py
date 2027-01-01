@@ -5,7 +5,6 @@ import sys
 from importlib.abc import FileLoader, SourceLoader
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Dict, List, Optional, Set
 
 from tai42_mcp_dynamic_postgres import tools
 from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
@@ -24,10 +23,10 @@ _logger = logging.getLogger(__name__)
 # Tool names this loader registered on the shared app, keyed by generated-module
 # name. Tracked so a repeat ``load_dynamic_tools`` call can refresh or deregister a
 # module's tools instead of leaking stale ones.
-_registered_tools: Dict[str, Set[str]] = {}
+_registered_tools: dict[str, set[str]] = {}
 
 
-async def _live_tool_names() -> Set[str]:
+async def _live_tool_names() -> set[str]:
     """Names of every tool currently registered on the shared app."""
     return {tool.name for tool in await app_module.mcp_app.local_provider.list_tools()}
 
@@ -39,13 +38,13 @@ def _deregister_module_tools(module_name: str) -> None:
         provider.remove_tool(tool_name)
 
 
-def _check_name_collisions(tables: Dict[str, TableInfo]) -> None:
+def _check_name_collisions(tables: dict[str, TableInfo]) -> None:
     """Fail loudly if two ``schema.table`` names flatten to the same tool name.
 
     Tool and model names replace ``.`` with ``_``, so ``a_b.c`` and ``a.b_c``
     both become ``a_b_c`` and one tool would silently shadow the other.
     """
-    seen: Dict[str, str] = {}
+    seen: dict[str, str] = {}
     for qualified in tables:
         flat = qualified.replace(".", "_")
         if flat in seen:
@@ -57,14 +56,14 @@ def _check_name_collisions(tables: Dict[str, TableInfo]) -> None:
         seen[flat] = qualified
 
 
-def _check_select_joined_name_collisions(gen: SelectJoinedGen, tables: Dict[str, TableInfo]) -> None:
+def _check_select_joined_name_collisions(gen: SelectJoinedGen, tables: dict[str, TableInfo]) -> None:
     """Fail loudly if two ``--select-joined`` groups derive the same tool/model name.
 
     Flattened join names like ``a,b_c`` and ``a_b,c`` can collapse together, and
     FastMCP overwrites a duplicate tool name (warn, no raise), silently shadowing
     one join tool.
     """
-    seen: Dict[str, List[str]] = {}
+    seen: dict[str, list[str]] = {}
     for group in gen.join_groups:
         name = gen.func_name(gen.joined_group_name(group, tables))
         if name in seen:
@@ -77,7 +76,7 @@ def _check_select_joined_name_collisions(gen: SelectJoinedGen, tables: Dict[str,
         seen[name] = group
 
 
-def _warn_of_unknown_columns(gen_list: List[BaseGen], tables: Dict[str, TableInfo]) -> None:
+def _warn_of_unknown_columns(gen_list: list[BaseGen], tables: dict[str, TableInfo]) -> None:
     """Name in one warning the columns to leave out that no table has.
 
     ``id`` is not named: updates leave it out by default, whether a table has it or not.
@@ -100,18 +99,18 @@ def _warn_of_unknown_columns(gen_list: List[BaseGen], tables: Dict[str, TableInf
 def _build_generators(
     readonly: bool,
     allow_unfiltered: bool,
-    ignore_insert_columns: Optional[List[str]],
-    ignore_select_columns: Optional[List[str]],
-    ignore_update_columns: Optional[List[str]],
-    ignore_select_joined_columns: Optional[List[str]],
-    select_joined: Optional[List[List[str]]],
-) -> List[BaseGen]:
+    ignore_insert_columns: list[str] | None,
+    ignore_select_columns: list[str] | None,
+    ignore_update_columns: list[str] | None,
+    ignore_select_joined_columns: list[str] | None,
+    select_joined: list[list[str]] | None,
+) -> list[BaseGen]:
     """Assemble the generator set for this load.
 
     Write generators are dropped in ``readonly`` mode so no insert/update/delete
     tool is ever emitted.
     """
-    gen_list: List[BaseGen] = []
+    gen_list: list[BaseGen] = []
     gen_list.append(SelectJoinedGen(select_joined, ignore_select_joined_columns))
     gen_list.append(SelectGen(ignore_select_columns))
 
@@ -123,7 +122,7 @@ def _build_generators(
     return gen_list
 
 
-async def _generate_tool_files(gen_list: List[BaseGen], folder: Path, overwrite: bool) -> None:
+async def _generate_tool_files(gen_list: list[BaseGen], folder: Path, overwrite: bool) -> None:
     """Introspect the schema and write each generator's tool file into ``folder``.
 
     Without ``overwrite`` a file that is there is kept. Schema/table and
@@ -159,7 +158,7 @@ def _import_file(module_name: str, path: Path) -> None:
     spec.loader.exec_module(module)
 
 
-async def _import_and_track_tools(gen_list: List[BaseGen], folder: Path) -> None:
+async def _import_and_track_tools(gen_list: list[BaseGen], folder: Path) -> None:
     """Import exactly this load's tool modules from ``folder`` and track the tools each registers.
 
     Tools of modules no longer generated are deregistered. Tracking runs in
@@ -188,11 +187,11 @@ async def load_dynamic_tools(
     overwrite: bool = True,
     readonly: bool = False,
     allow_unfiltered: bool = False,
-    ignore_insert_columns: Optional[List[str]] = None,
-    ignore_select_columns: Optional[List[str]] = None,
-    ignore_update_columns: Optional[List[str]] = None,
-    ignore_select_joined_columns: Optional[List[str]] = None,
-    select_joined: Optional[List[List[str]]] = None,
+    ignore_insert_columns: list[str] | None = None,
+    ignore_select_columns: list[str] | None = None,
+    ignore_update_columns: list[str] | None = None,
+    ignore_select_joined_columns: list[str] | None = None,
+    select_joined: list[list[str]] | None = None,
 ) -> None:
     """Generate and (re)register the scoped tools for the live schema.
 

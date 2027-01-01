@@ -25,11 +25,11 @@ VERSION_LINES = {
 
 
 def _git(*arguments: str) -> str:
-    return subprocess.run(["git", *arguments], check=True, capture_output=True).stdout.decode()
+    return subprocess.run(["git", *arguments], check=True, capture_output=True).stdout.decode()  # noqa: S603, S607 git is taken from PATH, as CI has it; the arguments are fixed but for the two commits
 
 
 def _is_commit(name: str) -> bool:
-    found = subprocess.run(["git", "cat-file", "-e", f"{name}^{{commit}}"], check=False, capture_output=True)
+    found = subprocess.run(["git", "cat-file", "-e", f"{name}^{{commit}}"], check=False, capture_output=True)  # noqa: S603, S607 git is taken from PATH, as CI has it; the argument is a commit
     return found.returncode == 0
 
 

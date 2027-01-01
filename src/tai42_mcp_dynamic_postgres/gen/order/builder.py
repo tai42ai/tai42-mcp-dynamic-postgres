@@ -1,6 +1,6 @@
 """Build parameterized SQL ORDER BY clauses from :class:`OrderByItem` lists."""
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from psycopg import sql
 
@@ -10,9 +10,9 @@ from tai42_mcp_dynamic_postgres.gen.vector import KNN_OPS, vector_literal
 
 # Sort directions, pre-built from literals (the model already constrains the
 # value to ASC/DESC).
-_DIRECTIONS: Dict[str, sql.SQL] = {"ASC": sql.SQL("ASC"), "DESC": sql.SQL("DESC")}
+_DIRECTIONS: dict[str, sql.SQL] = {"ASC": sql.SQL("ASC"), "DESC": sql.SQL("DESC")}
 # NULLS placement, pre-built from literals (the model constrains to FIRST/LAST).
-_NULLS: Dict[str, sql.SQL] = {"FIRST": sql.SQL("NULLS FIRST"), "LAST": sql.SQL("NULLS LAST")}
+_NULLS: dict[str, sql.SQL] = {"FIRST": sql.SQL("NULLS FIRST"), "LAST": sql.SQL("NULLS LAST")}
 
 
 def _direction(item: OrderByItem) -> str:
@@ -27,9 +27,9 @@ def _direction(item: OrderByItem) -> str:
 
 
 def build_order_by_clause(
-    order_by: Optional[List[OrderByItem]],
+    order_by: list[OrderByItem] | None,
     resolver: ColumnResolver,
-) -> Tuple[Optional[sql.Composable], List[Any]]:
+) -> tuple[sql.Composable | None, list[Any]]:
     """Build a parameterized ORDER BY clause from validated order items.
 
     Column names are emitted only as quoted identifiers from ``resolver`` (unknown
@@ -39,8 +39,8 @@ def build_order_by_clause(
     if not order_by:
         return None, []
 
-    parts: List[sql.Composable] = []
-    order_params: List[Any] = []
+    parts: list[sql.Composable] = []
+    order_params: list[Any] = []
 
     for item in order_by:
         if item.field not in resolver:

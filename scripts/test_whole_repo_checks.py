@@ -9,7 +9,9 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.parametrize(("failing", "code"), [("no-check", 0), ("lint-imports", 1), ("vulture", 1)])
+@pytest.mark.parametrize(
+    ("failing", "code"), [("no-check", 0), ("tests/test_duplicate_names.py", 1), ("tests/test_every_door.py", 1)]
+)
 def test_every_check_runs_and_a_failed_one_fails_the_script(tmp_path: Path, failing: str, code: int) -> None:
     # The stand-in for uv fails the one command it is told to.
     uv = tmp_path / "uv"
@@ -26,5 +28,5 @@ def test_every_check_runs_and_a_failed_one_fails_the_script(tmp_path: Path, fail
     )
     lines = run.stdout.splitlines()
     assert run.returncode == code
-    assert len([line for line in lines if line.startswith("== ")]) == 5
+    assert len([line for line in lines if line.startswith("== ")]) == 2
     assert len([line for line in lines if line.startswith("FAILED ")]) == code

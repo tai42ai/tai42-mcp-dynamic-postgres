@@ -1,7 +1,5 @@
 """Generator for the per-table ``delete`` tool."""
 
-from typing import Optional
-
 from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
     TOOL_IMPORTS,
     Chunk,
@@ -50,7 +48,7 @@ class DeleteGen(TableGen):
         super().__init__(_FUNC_PREFIX, _IMPORTS, _TOOL_TEMPLATE)
         self.allow_unfiltered = allow_unfiltered
 
-    def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
+    def generate_tool(self, table_info: TableInfo) -> Chunk | None:
         """Build the delete tool code for ``table_info`` (no model), or None to skip it."""
         if not (table_info.deletable and can_choose_rows(table_info, self.allow_unfiltered)):
             return None

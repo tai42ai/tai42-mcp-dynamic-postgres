@@ -7,6 +7,9 @@ updates:
       - /.github/actions/*
     schedule:
       interval: weekly
+    ignore:
+      # Its update moves the action together with the files and versions it checks.
+      - dependency-name: tai42ai/tai42-lint
   - package-ecosystem: uv
     directory: /
     schedule:
@@ -29,6 +32,11 @@ updates:
       - dependency-name: fastmcp
         update-types:
           - version-update:semver-major
+      # The update of tai42-lint moves the tools of the lint group.
+      - dependency-name: ruff
+      - dependency-name: pyright
+      - dependency-name: vulture
+      - dependency-name: import-linter
   # Keep the Docker base image (python:*-slim) current for security fixes.
   - package-ecosystem: docker
     directory: /

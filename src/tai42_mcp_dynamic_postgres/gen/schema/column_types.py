@@ -3,7 +3,7 @@
 import datetime
 import math
 from decimal import Decimal
-from typing import Annotated, Any, List, TypeVar, Union
+from typing import Annotated, Any, TypeVar
 
 from pydantic import (
     AfterValidator,
@@ -28,7 +28,7 @@ _ColumnType = TypeVar("_ColumnType")
 Given = Annotated[_ColumnType, WrapValidator(_given)]
 
 
-def _finite_or_name(value: float) -> Union[float, str]:
+def _finite_or_name(value: float) -> float | str:
     """Return ``value``, or PostgreSQL's name for one JSON has no number for."""
     return value if math.isfinite(value) else str(Decimal(value))
 
@@ -84,7 +84,7 @@ def _without_zone[T: (datetime.datetime, datetime.time)](value: T) -> T:
 
 
 type _OrText[T, Text] = Annotated[
-    Union[Annotated[T, BeforeValidator(_not_a_number), Tag("value")], Annotated[Text, Tag("text")]],
+    Annotated[T, BeforeValidator(_not_a_number), Tag("value")] | Annotated[Text, Tag("text")],
     Field(union_mode="left_to_right"),
 ]
 type Date = _OrText[datetime.date, Annotated[str, Field(pattern=rf"^({_far('')})$")]]
@@ -115,9 +115,9 @@ type Timetz = _OrText[datetime.time, Annotated[str, Field(pattern=rf"^(24:00:00{
 # to itself: a schema whose definitions hold a cycle is served with every reference in it, and a client follows one for
 # every value it checks. An error names a member of a union by its tag, else by the display of its whole type.
 _Item = Annotated[Given[_ColumnType], Tag("item")]
-_Array1 = List[Union[_Item[_ColumnType], None]]
-_Array2 = List[Union[_Item[_ColumnType], Annotated[_Array1[_ColumnType], Tag("array")], None]]
-_Array3 = List[Union[_Item[_ColumnType], Annotated[_Array2[_ColumnType], Tag("array")], None]]
-_Array4 = List[Union[_Item[_ColumnType], Annotated[_Array3[_ColumnType], Tag("array")], None]]
-_Array5 = List[Union[_Item[_ColumnType], Annotated[_Array4[_ColumnType], Tag("array")], None]]
-Array = List[Union[_Item[_ColumnType], Annotated[_Array5[_ColumnType], Tag("array")], None]]
+_Array1 = list[_Item[_ColumnType] | None]
+_Array2 = list[_Item[_ColumnType] | Annotated[_Array1[_ColumnType], Tag("array")] | None]
+_Array3 = list[_Item[_ColumnType] | Annotated[_Array2[_ColumnType], Tag("array")] | None]
+_Array4 = list[_Item[_ColumnType] | Annotated[_Array3[_ColumnType], Tag("array")] | None]
+_Array5 = list[_Item[_ColumnType] | Annotated[_Array4[_ColumnType], Tag("array")] | None]
+Array = list[_Item[_ColumnType] | Annotated[_Array5[_ColumnType], Tag("array")] | None]

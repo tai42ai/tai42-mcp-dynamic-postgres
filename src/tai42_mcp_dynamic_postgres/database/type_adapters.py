@@ -1,6 +1,6 @@
 """psycopg loaders registered on each pooled connection."""
 
-from typing import Any, List
+from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.abc import Buffer
@@ -13,7 +13,7 @@ from tai42_mcp_dynamic_postgres.database.text_types import register_text_types
 class VectorLoader(Loader):
     """Loads a pgvector value into a list of floats."""
 
-    def load(self, data: Buffer) -> List[float]:
+    def load(self, data: Buffer) -> list[float]:
         """Parse a ``[x,y,z]`` pgvector text value into a list of floats."""
         s = bytes(data).decode("utf-8")
         if s.startswith("[") and s.endswith("]"):

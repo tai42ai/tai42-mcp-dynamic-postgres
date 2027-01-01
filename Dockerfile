@@ -10,8 +10,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
 COPY src ./src
 
-# Install the versions of uv.lock, with the interpreter of the image.
-RUN uv sync --locked --no-editable --compile-bytecode --no-python-downloads
+# Install the versions of uv.lock without the tools of development, with the interpreter of the image.
+RUN uv sync --locked --no-dev --no-editable --compile-bytecode --no-python-downloads
 
 FROM python:3.13-slim
 

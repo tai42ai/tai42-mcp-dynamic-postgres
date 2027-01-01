@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 from fastmcp import Client, FastMCP
+from fastmcp.client.client import CallToolResult
+from mcp.types import Tool
 from psycopg import sql
 
 from tai42_mcp_dynamic_postgres.config.settings import postgres_settings
@@ -39,16 +41,39 @@ async def stored(table="app.t"):
         return await cur.fetchone()
 
 
+def result_of(answer: CallToolResult):
+    """Return what a tool's ``answer`` carries."""
+    assert answer.structured_content is not None
+    return answer.structured_content["result"]
+
+
+class ServedTools:
+    """The ``tools`` of a server, by name; a call of it calls the tool it names and returns its answer."""
+
+    def __init__(self, client: Client, tools: dict[str, Tool]):
+        self._client = client
+        self.tools = tools
+
+    async def __call__(self, tool, **arguments):
+        return result_of(await self._client.call_tool(tool, arguments))
+
+    def description(self, tool):
+        """Return what ``tool`` tells of itself."""
+        text = self.tools[tool].description
+        assert text is not None
+        return text
+
+    def returned_columns(self, tool):
+        """Return the schema of each column of the rows ``tool`` returns."""
+        schema = self.tools[tool].outputSchema
+        assert schema is not None
+        return schema["properties"]["result"]["items"]["properties"]
+
+
 @asynccontextmanager
 async def served(**choices):
-    """Start a server of its own with ``choices``; give a function that calls a tool and returns its answer."""
+    """Start a server of its own with ``choices``; give its tools."""
     with patch.object(app, "mcp_app", FastMCP()), patch.object(loader, "_registered_tools", {}):
         await loader.load_dynamic_tools(**choices)
         async with Client(app.mcp_app) as client:
-
-            async def call(tool, **arguments):
-                answer = await client.call_tool(tool, arguments)
-                return answer.structured_content["result"]
-
-            call.tools = {tool.name: tool for tool in await client.list_tools()}
-            yield call
+            yield ServedTools(client, {tool.name: tool for tool in await client.list_tools()})

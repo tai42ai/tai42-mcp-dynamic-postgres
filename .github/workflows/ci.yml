@@ -38,14 +38,9 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: ./.github/actions/uv-python
       - run: uv sync --locked --python 3.13 --extra dev
-      - name: Ruff lint
-        run: uv run ruff check .
-      - name: Ruff format
-        run: uv run ruff format --check .
-      - name: Module length
-        run: uv run python scripts/check_file_size.py
-      - name: Pyright
-        run: uv run pyright
+      - uses: tai42ai/tai42-lint/.github/actions/lint@v0.1.0
+        with:
+          run: python
 
   test:
     runs-on: ubuntu-latest
@@ -70,6 +65,10 @@ jobs:
       - run: uv sync --locked --python 3.13 --extra dev
       - name: Whole-repo checks
         run: bash scripts/whole_repo_checks.sh
+      - uses: tai42ai/tai42-lint/.github/actions/lint@v0.1.0
+        if: ${{ !cancelled() }}
+        with:
+          run: repo
 
   # Heavy Docker/testcontainers lane. Skipped for a version-only bump; the
   # `integration` job below is the stable required status that reports the outcome.
@@ -83,7 +82,7 @@ jobs:
       - name: Pull Docker Hub images through the mirror
         uses: ./.github/actions/docker-hub-mirror
       - uses: ./.github/actions/uv-python
-      - run: uv sync --locked --python 3.13 --extra dev --extra test-integration
+      - run: uv sync --locked --python 3.13 --extra dev
       - name: Integration tests (Docker / testcontainers)
         run: uv run pytest -m integration
 

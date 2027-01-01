@@ -1,7 +1,6 @@
 """End-to-end tests of the command: a server of its own process against a real PostgreSQL.
 
-Marked `integration`: they need Docker and the `test-integration` extra, and fail
-without either. Run with: pytest -m integration
+Marked `integration`: they need Docker, and fail without it. Run with: pytest -m integration
 """
 
 import asyncio
@@ -18,7 +17,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 
-from served_tools import run_sql
+from served_tools import result_of, run_sql
 from tai42_mcp_dynamic_postgres.database.connection import cursor
 
 pytestmark = pytest.mark.integration
@@ -91,8 +90,8 @@ async def test_the_columns_and_joins_named_on_the_command_line_shape_the_tools()
     async with server("--select-joined", group, *ignored, *writes) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
         joined = next(name for name in tools if name.startswith("select_joined_"))
-        rows = (await client.call_tool("select_acme_parts", {})).structured_content["result"]
-        joined_rows = (await client.call_tool(joined, {})).structured_content["result"]
+        rows = result_of(await client.call_tool("select_acme_parts", {}))
+        joined_rows = result_of(await client.call_tool(joined, {}))
     assert [row.keys() for row in rows] == [{"id", "shelf_id"}]
     assert "acme_parts_name" in joined_rows[0]
     assert "acme_shelves_label" not in joined_rows[0]
@@ -115,6 +114,7 @@ async def test_the_rows_an_insert_takes_and_gives_and_a_select_gives_are_describ
         (tools["insert_acme_tagged"].outputSchema, "id"),
         (tools["select_acme_tagged"].outputSchema, "tags"),
     ):
+        assert schema is not None
         assert column in json.dumps(schema)
         assert "$ref" not in json.dumps(schema)
         assert "$defs" not in schema
@@ -196,7 +196,7 @@ async def test_a_cancelled_call_ends_its_statement_in_the_database(tmp_path, too
         assert await becomes(RUNNING, empty=True, seconds=1)
         assert await becomes(LOCKED, empty=True, seconds=1)
         answer = await client.call_tool("select_acme_parts", {})
-        assert [row["name"] for row in answer.structured_content["result"]] == ["bolt"]
+        assert [row["name"] for row in result_of(answer)] == ["bolt"]
     words = log.read_text()
     assert "Traceback" not in words
     assert "WARNING" not in words
@@ -224,8 +224,8 @@ async def test_vector_columns_work_for_a_role_whose_search_path_misses_the_exten
             "select_app_docs", {"where": {"embedding": {"knn": nearest | {"threshold": 0.5}}}}
         )
         ordered = await client.call_tool("select_app_docs", {"order_by": [{"field": "embedding", "knn": nearest}]})
-    assert [(row["name"], row["embedding"]) for row in near.structured_content["result"]] == [("x", [1.0, 0.0, 0.0])]
-    assert [row["name"] for row in ordered.structured_content["result"]] == ["x", "y"]
+    assert [(row["name"], row["embedding"]) for row in result_of(near)] == [("x", [1.0, 0.0, 0.0])]
+    assert [row["name"] for row in result_of(ordered)] == ["x", "y"]
 
 
 async def test_a_database_without_pgvector_starts_without_a_word_about_it(db, tmp_path):
@@ -289,6 +289,7 @@ async def test_a_server_ends_at_a_signal_with_its_code(transport, sent, code):
             wait_for(lambda: accepts_connections(port))
         process.send_signal(sent)
         assert process.wait(timeout=30) == code
+        assert process.stderr is not None
         errors = process.stderr.read()
         assert "Aborted" not in errors
         assert "Traceback" not in errors
@@ -323,7 +324,7 @@ class Relay:
 
     async def __aenter__(self):
         self.listening = await asyncio.start_server(self.relay, "127.0.0.1", 0)
-        self.listening_port = self.listening.sockets[0].getsockname()[1]
+        self.listening_host, self.listening_port = self.listening.sockets[0].getsockname()
         return self
 
     async def __aexit__(self, *exc):
@@ -402,7 +403,7 @@ async def test_a_second_signal_ends_a_server_whose_database_does_not_answer(tran
     await run_sql(*HOLD_WRITES)
     port = free_port()
     async with Relay(os.environ["PG_HOST"], int(os.environ["PG_PORT"])) as relay:
-        process = start_command(transport, port, PG_PORT=str(relay.listening_port))
+        process = start_command(transport, port, PG_HOST=relay.listening_host, PG_PORT=str(relay.listening_port))
         call = asyncio.create_task(call_update(process, transport, port))
         try:
             assert await becomes(RUNNING, empty=False, seconds=60)

@@ -1,6 +1,6 @@
 """The Docker image, built from the repository as a release builds it.
 
-Marked `integration`: it needs Docker and the `test-integration` extra, and fails without either.
+Marked `integration`: it needs Docker, and fails without it.
 """
 
 import json

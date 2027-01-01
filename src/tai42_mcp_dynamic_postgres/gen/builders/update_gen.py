@@ -1,7 +1,5 @@
 """Generator for the per-table ``update`` tool and its partial-update model."""
 
-from typing import List, Optional
-
 from tai42_mcp_dynamic_postgres.gen.builders.base_gen import (
     TOOL_IMPORTS,
     Chunk,
@@ -58,12 +56,12 @@ class UpdateGen(TableGen):
     has a tool only where unfiltered updates are allowed.
     """
 
-    def __init__(self, ignore_columns: Optional[List[str]] = None, allow_unfiltered: bool = False) -> None:
+    def __init__(self, ignore_columns: list[str] | None = None, allow_unfiltered: bool = False) -> None:
         """Configure the generator, excluding ``ignore_columns`` and optionally allowing unfiltered updates."""
         super().__init__(_FUNC_PREFIX, _IMPORTS, _TOOL_TEMPLATE, ignore_columns)
         self.allow_unfiltered = allow_unfiltered
 
-    def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
+    def generate_tool(self, table_info: TableInfo) -> Chunk | None:
         """Build the update model and tool code for ``table_info``, or None to skip it."""
         included = self.included(table_info.updatable)
         # No column left to update, or no way to say which rows -> the tool

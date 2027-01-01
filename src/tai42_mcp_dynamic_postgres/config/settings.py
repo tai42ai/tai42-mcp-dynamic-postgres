@@ -1,8 +1,9 @@
 """PostgreSQL connection and pool settings read from ``PG_*`` variables."""
 
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
-from typing import Mapping, Optional, Tuple, Type
+from typing import override
 
 from dotenv import dotenv_values
 from pydantic import Field, SecretStr, ValidationError, field_validator
@@ -19,7 +20,7 @@ class InvalidSettingsError(ValueError):
 class _ValuesAsWritten(DotEnvSettingsSource):
     """The ``.env`` file with each value as it is written; pydantic-settings would replace a ``${NAME}`` in it."""
 
-    def _load_env_vars(self) -> Mapping[str, Optional[str]]:
+    def _load_env_vars(self) -> Mapping[str, str | None]:
         written = dotenv_values(ENV_FILE, interpolate=False)
         return {name.lower(): value for name, value in written.items() if value}
 
@@ -41,15 +42,16 @@ class PostgresSettings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    @override
     @classmethod
     def settings_customise_sources(
         cls,
-        settings_cls: Type[BaseSettings],
+        settings_cls: type[BaseSettings],
         init_settings: PydanticBaseSettingsSource,
         env_settings: PydanticBaseSettingsSource,
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
-    ) -> Tuple[PydanticBaseSettingsSource, ...]:
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
         """Read the file by a source of its own, in the place of the one given."""
         return init_settings, env_settings, _ValuesAsWritten(settings_cls), file_secret_settings
 
@@ -97,7 +99,7 @@ def _variable(location: str) -> str:
 def postgres_settings() -> PostgresSettings:
     """Return the settings of this process, read at the first call."""
     try:
-        return PostgresSettings()  # pyright: ignore[reportCallIssue]
+        return PostgresSettings.model_validate({})
     except ValidationError as error:
         problems = [f"\n  {_variable(str(problem['loc'][0]))}: {problem['msg']}" for problem in error.errors()]
         raise InvalidSettingsError(

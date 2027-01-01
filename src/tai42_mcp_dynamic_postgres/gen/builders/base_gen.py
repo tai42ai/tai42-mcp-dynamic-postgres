@@ -1,8 +1,9 @@
 """Base classes shared by the per-operation tool generators."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import override
 
 from tai42_mcp_dynamic_postgres.gen.folder import write_whole
 from tai42_mcp_dynamic_postgres.gen.schema.codegen import strip_optional
@@ -22,21 +23,21 @@ from tai42_mcp_dynamic_postgres.gen.schema.column_types import (
 """
 
 # (model_code, tool_code) for one generated tool; model_code may be empty.
-Chunk = Tuple[str, str]
+Chunk = tuple[str, str]
 
 
-def names(columns: Iterable[ColumnInfo]) -> List[str]:
+def names(columns: Iterable[ColumnInfo]) -> list[str]:
     """Return the names of ``columns``."""
     return [col.name for col in columns]
 
 
-def column_values_source(columns: Iterable[Tuple[str, ColumnInfo]]) -> str:
+def column_values_source(columns: Iterable[tuple[str, ColumnInfo]]) -> str:
     """Return the source of the mapping that gives a runtime helper each of the named ``columns``."""
     values = ((name, f", {col.form!r}" if col.form else "", col.python_type) for name, col in columns)
     return "{" + ", ".join(f"{name!r}: ColumnValue({python_type}{form})" for name, form, python_type in values) + "}"
 
 
-def written_columns(columns: Iterable[ColumnInfo]) -> List[Tuple[str, str]]:
+def written_columns(columns: Iterable[ColumnInfo]) -> list[tuple[str, str]]:
     """Return the name of each of ``columns`` and the type of a value written to it: a null only where it takes one."""
     return [(col.name, col.python_type if col.nullable else strip_optional(col.python_type)) for col in columns]
 
@@ -49,7 +50,7 @@ def can_choose_rows(table_info: TableInfo, allow_unfiltered: bool) -> bool:
 class BaseGen(ABC):
     """Base for a generator that emits one tool module for a given operation prefix."""
 
-    def __init__(self, prefix: str, imports: str, template: str, ignore_columns: Optional[List[str]] = None) -> None:
+    def __init__(self, prefix: str, imports: str, template: str, ignore_columns: list[str] | None = None) -> None:
         """Store the operation ``prefix``, module imports, tool template, and ignored columns."""
         self.prefix = prefix
         self.imports = imports
@@ -57,7 +58,7 @@ class BaseGen(ABC):
         self.ignore_columns = ignore_columns or []
 
     @abstractmethod
-    def tool_chunks(self, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> Iterable[Chunk]:
+    def tool_chunks(self, tables: dict[str, TableInfo], fks: list[ForeignKey]) -> Iterable[Chunk]:
         """Yield a ``(model_code, tool_code)`` pair per generated tool."""
 
     @property
@@ -74,7 +75,7 @@ class BaseGen(ABC):
         """Tool function name for ``table``, flattening ``schema.table`` to ``schema_table``."""
         return f"{self.prefix}_{table.replace('.', '_')}"
 
-    def generate_tools(self, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> List[str]:
+    def generate_tools(self, tables: dict[str, TableInfo], fks: list[ForeignKey]) -> list[str]:
         """Return the module imports followed by each tool's model and tool code."""
         chunks = [self.imports]
         for model_code, tool_code in self.tool_chunks(tables, fks):
@@ -82,7 +83,7 @@ class BaseGen(ABC):
             chunks.append(tool_code)
         return chunks
 
-    def generate_file(self, folder: Path, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> None:
+    def generate_file(self, folder: Path, tables: dict[str, TableInfo], fks: list[ForeignKey]) -> None:
         """Write the generated tool module into ``folder``."""
         write_whole(folder / self.file_name, "".join(self.generate_tools(tables, fks)))
 
@@ -90,7 +91,8 @@ class BaseGen(ABC):
 class TableGen(BaseGen):
     """Base for generators that emit one tool per table."""
 
-    def tool_chunks(self, tables: Dict[str, TableInfo], fks: List[ForeignKey]) -> Iterable[Chunk]:
+    @override
+    def tool_chunks(self, tables: dict[str, TableInfo], fks: list[ForeignKey]) -> Iterable[Chunk]:
         """Yield one chunk per table that ``generate_tool`` does not skip."""
         for table_info in tables.values():
             chunk = self.generate_tool(table_info)
@@ -98,9 +100,9 @@ class TableGen(BaseGen):
                 yield chunk
 
     @abstractmethod
-    def generate_tool(self, table_info: TableInfo) -> Optional[Chunk]:
+    def generate_tool(self, table_info: TableInfo) -> Chunk | None:
         """Build the (model_code, tool_code) for a single table, or None to skip it."""
 
-    def included(self, columns: List[ColumnInfo]) -> List[ColumnInfo]:
+    def included(self, columns: list[ColumnInfo]) -> list[ColumnInfo]:
         """Return the columns kept after applying ``ignore_columns``."""
         return [col for col in columns if col.name not in self.ignore_columns]

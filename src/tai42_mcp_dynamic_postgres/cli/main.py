@@ -8,7 +8,7 @@ import socket
 import sys
 from collections.abc import Coroutine, Generator
 from contextlib import contextmanager
-from typing import Any, Literal, Optional, Tuple
+from typing import Any, Literal
 
 import click
 
@@ -58,7 +58,7 @@ def _woken_by_signals() -> Generator[None]:
             loop.remove_reader(woken)
 
 
-async def _until_terminated(running: Coroutine[Any, Any, Optional[int]]) -> Optional[int]:
+async def _until_terminated(running: Coroutine[Any, Any, int | None]) -> int | None:
     """Await ``running``; SIGTERM cancels it, as an interrupt does.
 
     Without a handler the signal ends the process on the spot, or does nothing to the first process of a container.
@@ -80,15 +80,15 @@ async def runner(
     overwrite: bool,
     readonly: bool,
     allow_unfiltered: bool,
-    select_joined: Tuple[str, ...],
-    ignore_insert_column: Tuple[str, ...],
-    ignore_select_column: Tuple[str, ...],
-    ignore_update_column: Tuple[str, ...],
-    ignore_select_joined_column: Tuple[str, ...],
+    select_joined: tuple[str, ...],
+    ignore_insert_column: tuple[str, ...],
+    ignore_select_column: tuple[str, ...],
+    ignore_update_column: tuple[str, ...],
+    ignore_select_joined_column: tuple[str, ...],
     transport: TransportName,
     host: str,
     port: int,
-) -> Optional[int]:
+) -> int | None:
     """Generate the tools, verify the database, and run the server on ``transport``.
 
     Returns a process exit code on failure, or ``None`` on a clean shutdown. A

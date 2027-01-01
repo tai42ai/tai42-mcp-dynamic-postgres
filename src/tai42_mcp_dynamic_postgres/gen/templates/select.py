@@ -1,6 +1,7 @@
 """Runtime helper backing the generated single-table ``select`` tools."""
 
-from typing import Any, List, Optional, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from psycopg import sql
 
@@ -13,8 +14,8 @@ async def select_tmpl(
     table: str,
     columns: ColumnValues,
     *rows: *RowArguments,
-    select_columns: Optional[Sequence[str]] = None,
-) -> List[Any]:
+    select_columns: Sequence[str] | None = None,
+) -> list[Any]:
     """Select rows, projecting exactly the exposed columns.
 
     ``select_columns`` is the SQL projection, so hidden columns are never fetched;

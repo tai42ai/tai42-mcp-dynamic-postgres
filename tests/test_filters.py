@@ -1,4 +1,4 @@
-from typing import Any, List, Optional
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -220,12 +220,13 @@ def test_join_resolver_quotes_qualified_names():
         (Any, "json", "NULLIF(\"c\"::jsonb, 'null')", {"between": [1, {"k": 2}]}, [1, {"k": 2}]),
         (Any, "json", "NULLIF(\"c\"::jsonb, 'null')", {"in": [{"k": 1}, "x"]}, [{"k": 1}, "x"]),
         (Any, "jsonb", "NULLIF(\"c\", 'null')", {"eq": {"k": 1}}, [{"k": 1}]),
-        (List[Any], "json_array", "array_replace(\"c\"::jsonb[], 'null', NULL)", {"ne": ["x"]}, [["x"]]),
+        (list[Any], "json_array", "array_replace(\"c\"::jsonb[], 'null', NULL)", {"ne": ["x"]}, [["x"]]),
     ],
 )
 def test_a_value_of_a_json_column_is_compared_as_json(annotation, form, compared, operators, bound):
     resolver = resolver_from_columns({"c": ColumnValue(annotation, form)})
     sql, params = render(WhereFilter.model_validate({"c": operators}), resolver)
+    assert sql is not None
     assert sql.startswith(f"{compared} ")
     assert [[item.obj for item in p] if isinstance(p, list) else p.obj for p in params] == bound
 
@@ -235,7 +236,7 @@ def test_a_value_of_a_json_column_is_compared_as_json(annotation, form, compared
     [
         (Any, "json", "NULLIF(json_typeof(\"c\"), 'null')"),
         (Any, "jsonb", "NULLIF(\"c\", 'null')"),
-        (List[Any], "json_array", '"c"'),
+        (list[Any], "json_array", '"c"'),
     ],
 )
 def test_a_json_column_is_null_where_it_is_sql_null_or_holds_a_json_null(annotation, form, asked):
@@ -250,7 +251,7 @@ def test_a_json_column_is_null_where_it_is_sql_null_or_holds_a_json_null(annotat
     [
         (Numeric, 12.34, "12.34"),
         (Real, 0.1, "0.1"),
-        (Optional[Timestamp], "2024-03-05T10:00:00", "2024-03-05 10:00:00"),
+        (Timestamp | None, "2024-03-05T10:00:00", "2024-03-05 10:00:00"),
         (Array[int], [1, [2, None]], ["1", ["2", None]]),
     ],
 )
@@ -268,8 +269,8 @@ def test_every_operator_binds_a_value_as_the_text_of_its_columns_type(annotation
         (int, None, 5.5, "5.5, which the column does not take: Input should be a valid integer"),
         (Timestamp, None, "2024-03-05T10:00:00Z", "'2024-03-05T10:00:00Z', .*the column holds no time zone"),
         (Array[Timestamp], None, ["2024-03-05T10:00:00Z"], "'2024-03-05T10:00:00Z', .*the column holds no time zone"),
-        (List[float], "vector", "[1,2.5]", "Input should be a valid list"),
-        (List[Any], "json_array", "xy", "'xy', .*Input should be a valid list"),
+        (list[float], "vector", "[1,2.5]", "Input should be a valid list"),
+        (list[Any], "json_array", "xy", "'xy', .*Input should be a valid list"),
     ],
 )
 @pytest.mark.parametrize("operators", [lambda value: {"eq": value}, lambda value: {"in": [value]}])
