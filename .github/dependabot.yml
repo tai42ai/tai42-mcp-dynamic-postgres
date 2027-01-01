@@ -7,6 +7,13 @@ updates:
       - /.github/actions/*
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
+    rebase-strategy: disabled
+    groups:
+      github-actions:
+        patterns:
+          - '*'
     ignore:
       # Its update moves the action together with the files and versions it checks.
       - dependency-name: tai42ai/tai42-lint
@@ -14,6 +21,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
+      semver-major-days: 7
+    rebase-strategy: disabled
+    groups:
+      python:
+        patterns:
+          - '*'
+        exclude-patterns:
+          - 'tai42*'
     ignore:
       # tai42-contract and tai42-kit are a version-locked pair that the dev extra
       # uses to validate the plugin descriptor; no part of them ships in the
@@ -46,3 +63,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
+    rebase-strategy: disabled
+    groups:
+      docker:
+        patterns:
+          - '*'

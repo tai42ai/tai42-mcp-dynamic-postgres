@@ -11,11 +11,16 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The pushed tag (v<version>) must match the version being built, so a stale
   # pyproject.toml can never publish under the wrong tag.
   tag:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Assert tag matches pyproject version
@@ -33,6 +38,7 @@ jobs:
   pypi:
     needs: tag
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: pypi
     permissions:
       contents: read
@@ -62,6 +68,7 @@ jobs:
   image:
     needs: tag
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
