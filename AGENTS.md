@@ -23,13 +23,18 @@ the `commitlint` check.
 uv sync --locked --python 3.13 --extra dev
 uv run ruff check .
 uv run ruff format --check .
-uv run python scripts/check_file_size.py
 uv run pyright
+uv run lint-imports
+uv run vulture
+python3 .tai42-lint/check_import_cycles.py
 uv run --python 3.13 pytest --cov --cov-report=term-missing
 bash scripts/whole_repo_checks.sh
-uv sync --locked --python 3.13 --extra dev --extra test-integration
 uv run pytest -m integration
 ```
+
+CI also scans for unused code with the tests left out, and for repeated code with
+jscpd on `.tai42-lint/jscpd.json`. The files of `.tai42-lint/` are a copy of
+tai42-lint's and are never edited by hand.
 
 ## Comments and docs
 

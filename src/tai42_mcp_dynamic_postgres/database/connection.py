@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Any
 
 from psycopg import AsyncConnection, AsyncCursor
 from psycopg.conninfo import make_conninfo
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 # The single process-wide pool. Built lazily on first use and closed once on
 # shutdown; never rebuilt merely to be closed.
-_pool: Optional[AsyncConnectionPool[AsyncConnection[Any]]] = None
+_pool: AsyncConnectionPool[AsyncConnection[Any]] | None = None
 _pool_lock = asyncio.Lock()
 # The database work of the calls in flight; the pool closes after the last of it has ended.
 _running: set[asyncio.Task[Any]] = set()
@@ -98,7 +98,7 @@ async def close_connection_pool() -> None:
 
 
 @asynccontextmanager
-async def get_async_connection() -> AsyncGenerator[AsyncConnection[Any], None]:
+async def get_async_connection() -> AsyncGenerator[AsyncConnection[Any]]:
     """Async context manager yielding a pooled DB connection in autocommit mode.
 
     The read/introspection path: autocommit leaves a SELECT-only connection IDLE,
@@ -106,8 +106,8 @@ async def get_async_connection() -> AsyncGenerator[AsyncConnection[Any], None]:
     the pool default before return, or a later write checkout of the same physical
     connection would inherit it and lose its transactional guarantee.
     """
-    pool: Optional[AsyncConnectionPool[AsyncConnection[Any]]] = None
-    conn: Optional[AsyncConnection[Any]] = None
+    pool: AsyncConnectionPool[AsyncConnection[Any]] | None = None
+    conn: AsyncConnection[Any] | None = None
 
     try:
         pool = await get_connection_pool()
@@ -128,7 +128,7 @@ async def get_async_connection() -> AsyncGenerator[AsyncConnection[Any], None]:
 
 
 @asynccontextmanager
-async def cursor() -> AsyncGenerator[AsyncCursor[Any], None]:
+async def cursor() -> AsyncGenerator[AsyncCursor[Any]]:
     """Async context manager yielding a cursor over a pooled connection."""
     async with get_async_connection() as conn, conn.cursor() as cur:
         yield cur

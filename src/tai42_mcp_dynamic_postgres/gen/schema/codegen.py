@@ -1,6 +1,6 @@
 """Map PostgreSQL types to Python annotations and build Pydantic row models."""
 
-from typing import Collection, FrozenSet, List, Optional, Tuple
+from collections.abc import Collection
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ValueForm
 
@@ -39,20 +39,20 @@ SQL_TO_PYTHON = {
     "cidr": "str",
     "macaddr": "str",
     "interval": "str",
-    # Vector (pgvector)  # noqa: ERA001 - section label for the pgvector entry, not commented-out code
+    # The vector of pgvector
     "vector": "List[Given[float]]",
 }
 
 # psycopg reads and writes a vector, and no array of them.
-_NO_ARRAY: FrozenSet[str] = frozenset({"vector"})
+_NO_ARRAY: frozenset[str] = frozenset({"vector"})
 
-_JSON_TYPES: FrozenSet[str] = frozenset({"json", "jsonb"})
+_JSON_TYPES: frozenset[str] = frozenset({"json", "jsonb"})
 
 # What opens the annotation of a column that may hold a null; a bracket closes it.
 _OPTIONAL = "Optional["
 
 
-def _split_array(sql_type: str) -> Tuple[str, bool]:
+def _split_array(sql_type: str) -> tuple[str, bool]:
     """Return the type, or the element type of an array, in lower case, and whether it is an array."""
     sql_type = sql_type.lower().strip()
     return sql_type.removesuffix("[]"), sql_type.endswith("[]")
@@ -96,7 +96,7 @@ def sql_type_to_python_type(sql_type: str, nullable: bool, is_enum: bool = False
     return optional(py_type) if nullable else py_type
 
 
-def value_form(sql_type: str, is_enum: bool = False) -> Optional[ValueForm]:
+def value_form(sql_type: str, is_enum: bool = False) -> ValueForm | None:
     """Return the form in which a value of the type is bound, or None where it is bound as text.
 
     ``is_enum`` tells what it tells ``sql_type_to_python_type``: an enum is bound as text whatever its name.
@@ -123,10 +123,10 @@ def field_name(column: str) -> str:
 def sql_columns_to_pydantic_model(
     prefix: str,
     table: str,
-    columns: List[Tuple[str, str]],
+    columns: list[tuple[str, str]],
     refuse_unknown: bool = False,
     omittable: Collection[str] = (),
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """Return the model class name and its generated source for the given columns.
 
     ``table`` is unchanged in the class name but for its dots, so two tables whose

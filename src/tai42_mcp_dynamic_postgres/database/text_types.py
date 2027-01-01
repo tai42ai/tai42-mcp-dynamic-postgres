@@ -1,7 +1,7 @@
 """Column types whose values travel as the text PostgreSQL writes, which it reads back unchanged."""
 
 from datetime import datetime, time, timedelta
-from typing import Any, Optional, Type
+from typing import Any
 
 from psycopg import AsyncConnection, DataError
 from psycopg.abc import AdaptContext, Buffer
@@ -26,11 +26,11 @@ def _loses_seconds(value: Any) -> bool:
     return bool(offset and offset % timedelta(minutes=1))
 
 
-def _python_or_text(native: Type[LoaderProtocol]) -> Type[TextLoader]:
+def _python_or_text(native: type[LoaderProtocol]) -> type[TextLoader]:
     """Return a loader of what ``native`` loads, and of the text of a value that Python or JSON has none for."""
 
     class PythonOrText(TextLoader):
-        def __init__(self, oid: int, context: Optional[AdaptContext] = None) -> None:
+        def __init__(self, oid: int, context: AdaptContext | None = None) -> None:
             super().__init__(oid, context)
             self._load_native = native(oid, context).load
 

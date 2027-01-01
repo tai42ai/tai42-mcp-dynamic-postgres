@@ -36,15 +36,13 @@ dependencies = [
 dev = [
     # The tests cancel a call as the server does, with its cancel scope.
     "anyio>=4",
+    # The protocol's own types, which the client of the served tools is annotated with.
+    "mcp>=1.24,<2",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
-    "ruff>=0.12",
-    "pyright>=1.1.407",
-    # Import layers of the package; duplicate code and dead code over all the Python files.
-    "import-linter>=2.18",
-    "jscpd>=5.4.4",
-    "vulture>=2.16",
+    # The integration tests start a database and the server's image in Docker.
+    "testcontainers[postgres]>=4.0",
     # Dev-only validators; the shipped package imports no tai42 code. The spec
     # test validates the authored tai-plugin.yml (kind: mcp-server, contract-less)
     # against PluginSpec from tai42-contract, and scans its mcp.env markers and
@@ -55,9 +53,10 @@ dev = [
     "tai42-contract>=46.0,<47",
     "tai42-kit>=44.0,<45",
 ]
-test-integration = [
-    "testcontainers[postgres]>=4.0",
-]
+
+[dependency-groups]
+lint = ["ruff==0.17.8", "pyright==1.1.414", "vulture==2.17", "import-linter==2.18"]
+dev = [{ include-group = "lint" }]
 
 [project.urls]
 Homepage = "https://tai42.ai"
@@ -97,80 +96,14 @@ omit = ["*/*_tools.py"]
 fail_under = 97
 
 [tool.ruff]
-line-length = 120
-target-version = "py313"
+extend = ".tai42-lint/ruff.toml"
 src = ["src", "tests", "scripts"]
 
-[tool.ruff.lint]
-# Keep the project's existing typing style (typing.Optional / List): the `UP`
-# rule set is deliberately excluded so `Optional`/`List` are not rewritten.
-# Cyclomatic complexity (C901) and function length (PLR0912/PLR0915) run at
-# ruff's default thresholds; module length is enforced by scripts/check_file_size.py.
-# Everything else enforces correctness, import order, security, and common cleanups.
-select = [
-    "E",
-    "W",
-    "F",
-    "I",
-    "B",
-    "C4",
-    "SIM",
-    "PIE",
-    "PT",
-    "RUF",
-    "TID",
-    "C901",
-    "PLR0912",
-    "PLR0915",
-    "N",
-    "A",
-    "RET",
-    "PERF",
-    "FURB",
-    "T20",
-    "S",
-    "TRY",
-    "ERA",
-    "D",
-]
-ignore = [
-    # Vanilla messages passed straight to a raised exception are intentional:
-    # the errors carry rich contextual detail at the raise site rather than in
-    # bespoke exception subclasses.
-    "TRY003",
-]
-
-[tool.ruff.lint.pydocstyle]
-convention = "google"
-
-[tool.ruff.lint.per-file-ignores]
-# These modules embed generated-tool source as string templates; their tool
-# signatures and docstrings are intentionally long single lines and must not be reflowed.
-"src/tai42_mcp_dynamic_postgres/gen/builders/select_gen.py" = ["E501"]
-"src/tai42_mcp_dynamic_postgres/gen/builders/select_joined_gen.py" = ["E501"]
-"src/tai42_mcp_dynamic_postgres/gen/builders/select_text.py" = ["E501"]
-# Tests carry no size or complexity cap, and assert / exec / bind-all-interfaces
-# are legitimate inside the suite, and its passwords are made up. Docstrings are not required on test helpers.
-"tests/**" = ["C901", "PLR0912", "PLR0915", "S101", "S102", "S104", "S105", "S106", "D"]
-# It reports offenders on stdout.
-"scripts/check_file_size.py" = ["T201"]
-# It asks git, with fixed arguments.
-"scripts/version_only.py" = ["T201", "S603", "S607"]
-# They run the command of the package, with fixed arguments, in a process of its own.
-"tests/test_cli_runner.py" = ["S603"]
-"tests/test_integration_server.py" = ["S603"]
-# It runs jscpd, a tool of the environment, with fixed arguments, and prints what it finds.
-"scripts/check_duplicate_code.py" = ["T201", "S603"]
-"scripts/test_check_file_size.py" = ["S101", "C901", "PLR0912", "PLR0915", "D"]
-# A test is made of asserts, and its name says what a docstring would.
-"scripts/test_*.py" = ["S101", "D"]
-"scripts/test_version_only.py" = ["S603", "S607"]
-
 [tool.pyright]
-# The tests are left out: they stand doubles in for typed objects and leave their helpers unannotated.
-include = ["src", "scripts"]
-pythonVersion = "3.13"
-typeCheckingMode = "strict"
+extends = ".tai42-lint/pyrightconfig.json"
+include = ["src", "scripts", "tests"]
+# The shipped code and the scripts are fully typed; the tests stand doubles in for typed objects.
+strict = ["src", "scripts"]
 
 [tool.importlinter]
 root_package = "tai42_mcp_dynamic_postgres"
@@ -190,14 +123,16 @@ exhaustive = true
 layers = ["loader", "builders | templates", "schema | order", "filters", "column_values", "folder | joins | vector"]
 
 [tool.vulture]
-# The tests are scanned too: only generated code and the tests call the tools' runtime functions.
 paths = ["src", "scripts", "tests"]
 # pydantic calls the validators.
 ignore_decorators = ["@model_validator", "@field_validator"]
 ignore_names = [
     # pydantic reads a model's configuration, and `model_dump` reads the filter operators.
     "model_config",
-    "eq", "ne", "gt", "gte", "lt", "lte", "like", "not_like", "ilike", "not_ilike", "in_", "not_in", "between",
+    "eq", "ne", "gt", "gte", "lt", "lte", "like", "not_like", "ilike", "not_ilike", "in_", "not_in", "between", "is_null",
+    # The code the server generates calls these and names these types.
+    "delete_tmpl", "insert_tmpl", "select_tmpl", "select_joined_tmpl", "update_tmpl",
+    "Array", "Date", "Numeric", "Real", "Time", "Timestamp", "Timestamptz", "Timetz",
     # pydantic hands a validator its class.
     "cls",
     # pydantic fills the fields of the tests' row models.
@@ -207,5 +142,5 @@ ignore_names = [
     # pytest reads a module's marks and runs a fixture that is autouse or named by `usefixtures`.
     "pytestmark", "own_settings", "acme", "interruptible", "table_per_type",
     # A test double repeats the signature it stands in for.
-    "exc", "table_name",
+    "exc",
 ]

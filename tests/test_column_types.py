@@ -87,20 +87,20 @@ def test_a_date_or_time_refuses_a_number_in_words(column_type, given):
 
 
 @pytest.mark.parametrize(
-    ("column_type", "given"),
+    ("of_column", "of_array", "given"),
     [
-        (Timestamp, "2024-01-02T03:04:05.1234567"),
-        (Numeric, "1.50"),
-        (int, "1_000"),
-        (int, True),
-        (Real, 1),
-        (Numeric, 1.5),
+        (Given[Timestamp], Array[Timestamp], "2024-01-02T03:04:05.1234567"),
+        (Given[Numeric], Array[Numeric], "1.50"),
+        (Given[int], Array[int], "1_000"),
+        (Given[int], Array[int], True),
+        (Given[Real], Array[Real], 1),
+        (Given[Numeric], Array[Numeric], 1.5),
     ],
 )
-def test_a_value_of_json_is_kept_as_given_once_the_type_takes_it(column_type, given):
-    kept = TypeAdapter(Given[column_type]).validate_python(given)
+def test_a_value_of_json_is_kept_as_given_once_the_type_takes_it(of_column, of_array, given):
+    kept = TypeAdapter(of_column).validate_python(given)
     assert (type(kept), kept) == (type(given), given)
-    assert TypeAdapter(Array[column_type]).validate_python([given, [given], None]) == [given, [given], None]
+    assert TypeAdapter(of_array).validate_python([given, [given], None]) == [given, [given], None]
 
 
 def test_an_array_takes_the_six_dimensions_postgresql_holds_and_no_seventh():
@@ -127,20 +127,23 @@ def test_the_place_of_a_refusal_names_the_item_and_the_level_by_a_word(column_ty
 @pytest.mark.parametrize(
     ("column_type", "value"),
     [
-        (Timestamp, datetime.datetime(2024, 1, 2, 3, 4, 5, 123457)),
-        (Numeric, Decimal("1.50")),
-        (uuid.UUID, uuid.UUID(int=1)),
-        (list[float], [1.0, 2.5]),
+        (Given[Timestamp], datetime.datetime(2024, 1, 2, 3, 4, 5, 123457)),
+        (Given[Numeric], Decimal("1.50")),
+        (Given[uuid.UUID], uuid.UUID(int=1)),
+        (Given[list[float]], [1.0, 2.5]),
     ],
 )
 def test_what_is_no_scalar_of_json_is_typed(column_type, value):
-    assert TypeAdapter(Given[column_type]).validate_python(value) == value
+    assert TypeAdapter(column_type).validate_python(value) == value
 
 
-@pytest.mark.parametrize(("column_type", "value"), [(int, 5.5), (int, {}), (Date, "soon"), (Time, "03:04:05Z")])
+@pytest.mark.parametrize(
+    ("column_type", "value"),
+    [(Given[int], 5.5), (Given[int], {}), (Given[Date], "soon"), (Given[Time], "03:04:05Z")],
+)
 def test_what_the_type_refuses_is_not_kept(column_type, value):
     with pytest.raises(ValidationError):
-        TypeAdapter(Given[column_type]).validate_python(value)
+        TypeAdapter(column_type).validate_python(value)
 
 
 @pytest.mark.parametrize(

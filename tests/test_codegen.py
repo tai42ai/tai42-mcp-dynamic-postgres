@@ -123,8 +123,8 @@ def test_json_scalar_value_validates_against_any_model():
 def test_a_row_is_given_and_declared_under_its_columns_names(refuse_unknown):
     name, code = sql_columns_to_pydantic_model("select", "public.t", [("id", "int")], refuse_unknown=refuse_unknown)
     ns: dict = {"BaseModel": BaseModel, "Field": Field}
-    exec(compile(code, "<model>", "exec"), ns)
-    rows = TypeAdapter(list[ns[name]])
+    exec(compile(f"{code}\nRows = list[{name}]", "<model>", "exec"), ns)
+    rows = TypeAdapter(ns["Rows"])
     # No `by_alias` is given: the model alone decides, whatever serialises it.
     assert rows.dump_python(rows.validate_python([{"id": 1}])) == [{"id": 1}]
     assert rows.dump_json(rows.validate_python([{"id": 1}])) == b'[{"id":1}]'

@@ -4,7 +4,7 @@ Execution is stubbed (fake pool/cursor), so these run without a database and
 assert the exact SQL and the exact ordered parameter list.
 """
 
-from typing import Any, Optional
+from typing import Any
 
 import pytest
 from psycopg.types.json import Json
@@ -17,9 +17,9 @@ from tai42_mcp_dynamic_postgres.gen.column_values import ColumnValue
 from tai42_mcp_dynamic_postgres.gen.filters.models import WhereFilter
 from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
 
-ID = {"id": ColumnValue(Optional[int])}
-NAME = {"name": ColumnValue(Optional[str])}
-QTY = {"qty": ColumnValue(Optional[int])}
+ID = {"id": ColumnValue(int | None)}
+NAME = {"name": ColumnValue(str | None)}
+QTY = {"qty": ColumnValue(int | None)}
 ITEMS = ID | NAME | QTY
 
 
@@ -201,8 +201,8 @@ async def test_insert_rogue_column_key_is_quoted(capture):
 
 
 class _Upd(BaseModel):
-    name: Optional[str] = None
-    qty: Optional[int] = None
+    name: str | None = None
+    qty: int | None = None
 
 
 async def test_update_exact_sql_and_params(capture):
@@ -238,7 +238,7 @@ async def test_update_unfiltered_blocked(capture):
 
 
 class _UpdJson(BaseModel):
-    meta: Optional[Any] = None
+    meta: Any | None = None
 
 
 async def test_update_json_column_wrapped(capture):
@@ -359,7 +359,7 @@ async def test_select_maps_rows_to_model(capture):
 
     class Row(BaseModel):
         id: int
-        name: Optional[str] = None
+        name: str | None = None
 
     cap = capture(rows=[(1, "a")])
     rows = await select_tmpl("public.items", ID | NAME, *row_arguments(model=Row))

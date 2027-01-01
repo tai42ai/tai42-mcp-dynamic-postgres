@@ -7,6 +7,7 @@ the ones introspection hands to those generators, and the connections and error 
 import ast
 import re
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 
 import pytest
@@ -186,13 +187,15 @@ async def test_every_name_introspection_returns_is_a_safe_identifier(database):
             await introspect_schema()
 
 
-def nodes_within(node, kind, function="<module>"):
-    """Yield each ``kind`` node under ``node`` with the name of the function around it."""
+def nodes_within[Node: ast.AST](
+    node: ast.AST, *kinds: type[Node], function: str = "<module>"
+) -> Iterator[tuple[str, Node]]:
+    """Yield each node of ``kinds`` under ``node`` with the name of the function around it."""
     for child in ast.iter_child_nodes(node):
-        if isinstance(child, kind):
+        if isinstance(child, kinds):
             yield function, child
         inner = child.name if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef) else function
-        yield from nodes_within(child, kind, inner)
+        yield from nodes_within(child, *kinds, function=inner)
 
 
 def source_doors(doors_of):
@@ -219,7 +222,7 @@ def references(tree, pattern):
             calls[called] = node
         for annotation in (getattr(node, "annotation", None), getattr(node, "returns", None)):
             annotations |= set(ast.walk(annotation)) if annotation else set()
-    for function, node in nodes_within(tree, ast.Name | ast.Attribute):
+    for function, node in nodes_within(tree, ast.Name, ast.Attribute):
         name = node.attr if isinstance(node, ast.Attribute) else aliases.get(node.id, node.id)
         if re.fullmatch(pattern, name) and node not in annotations:
             yield function, node, calls.get(node)

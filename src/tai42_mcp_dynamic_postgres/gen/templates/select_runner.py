@@ -1,6 +1,7 @@
 """Shared query executor for the generated single-table and joined select tools."""
 
-from typing import Any, List, Optional, Sequence, Tuple, Type, Union
+from collections.abc import Sequence
+from typing import Any
 
 from psycopg import AsyncCursor, sql
 
@@ -12,21 +13,19 @@ from tai42_mcp_dynamic_postgres.gen.order.models import OrderByItem
 from tai42_mcp_dynamic_postgres.gen.templates.rows import rows_as
 
 # The arguments of ``run_select`` from ``where`` on, as a generated tool passes them.
-RowArguments = Tuple[
-    Optional[WhereFilter], Optional[List[OrderByItem]], Optional[int], Optional[int], Optional[Type[Any]]
-]
+RowArguments = tuple[WhereFilter | None, list[OrderByItem] | None, int | None, int | None, type[Any] | None]
 
 
 async def run_select(
-    query: Union[sql.SQL, sql.Composed],
+    query: sql.SQL | sql.Composed,
     fields: Sequence[str],
     resolver: ColumnResolver,
-    where: Optional[WhereFilter],
-    order_by: Optional[List[OrderByItem]],
-    limit: Optional[int],
-    offset: Optional[int],
-    model: Optional[Type[Any]],
-) -> List[Any]:
+    where: WhereFilter | None,
+    order_by: list[OrderByItem] | None,
+    limit: int | None,
+    offset: int | None,
+    model: type[Any] | None,
+) -> list[Any]:
     """Append WHERE/ORDER BY/LIMIT/OFFSET to a base SELECT and execute it.
 
     ``fields`` names the values of a row in the order ``query`` projects them: the
@@ -53,7 +52,7 @@ async def run_select(
         query += sql.SQL(" OFFSET %s")
         params.append(offset)
 
-    async def read(cur: AsyncCursor[Any]) -> List[Any]:
+    async def read(cur: AsyncCursor[Any]) -> list[Any]:
         await cur.execute(query, params)
         return await cur.fetchall()
 

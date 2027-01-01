@@ -141,7 +141,8 @@ async def test_introspect_rejects_unsafe_identifier(monkeypatch, kind, place, ow
 
     names = ["public", "t", "id"]
     names[place] = bad
-    _patch_introspect_cursor(monkeypatch, [[column_row(*names, "integer")], [], []])
+    schema, table, column = names
+    _patch_introspect_cursor(monkeypatch, [[column_row(schema, table, column, "integer")], [], []])
     with pytest.raises(ValueError, match=re.escape(f"Unsupported {kind} name {bad!r}{owner}: ")):
         await introspect_schema()
 

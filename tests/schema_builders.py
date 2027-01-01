@@ -1,6 +1,6 @@
 """Helpers for building introspection structures in unit tests."""
 
-from typing import Dict, Iterable, List, Sequence, Tuple
+from collections.abc import Iterable, Sequence
 
 from tai42_mcp_dynamic_postgres.gen.column_values import ValueForm
 from tai42_mcp_dynamic_postgres.gen.schema.codegen import may_hold_null
@@ -80,11 +80,11 @@ def column_row(
     )
 
 
-def schema(*tables: TableInfo) -> Dict[str, TableInfo]:
+def schema(*tables: TableInfo) -> dict[str, TableInfo]:
     return {t.qualified: t for t in tables}
 
 
-def users_and_orgs() -> Tuple[Dict[str, TableInfo], List[ForeignKey]]:
+def users_and_orgs() -> tuple[dict[str, TableInfo], list[ForeignKey]]:
     """Two tables and the foreign key that joins them."""
     tables = schema(
         table("public.users", [col("id", "int", has_default=True), col("org_id", "Optional[int]")], pk=["id"]),

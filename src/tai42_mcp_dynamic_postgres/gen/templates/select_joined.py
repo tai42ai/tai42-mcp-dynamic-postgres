@@ -1,6 +1,6 @@
 """Runtime helper backing the generated ``select_joined`` tools."""
 
-from typing import Any, List
+from typing import Any
 
 from psycopg import sql
 
@@ -13,25 +13,25 @@ _AND = sql.SQL(" AND ")
 _OR = sql.SQL(" OR ")
 
 
-def _key_sql(predicates: List[JoinCondition]) -> sql.Composed:
+def _key_sql(predicates: list[JoinCondition]) -> sql.Composed:
     """Return the predicate of one foreign key."""
     return _AND.join(
         sql.SQL("{} = {}").format(sql.Identifier(*left), sql.Identifier(*right)) for left, right in predicates
     )
 
 
-def _held_sql(predicates: List[JoinCondition]) -> sql.Composed:
+def _held_sql(predicates: list[JoinCondition]) -> sql.Composed:
     """Return the predicate of one foreign key as an operand of ``OR``."""
     return sql.SQL("({})" if len(predicates) > 1 else "{}").format(_key_sql(predicates))
 
 
-def _absent_sql(nullable: List[List[str]]) -> sql.Composed:
+def _absent_sql(nullable: list[list[str]]) -> sql.Composed:
     """Return the test that a column of ``nullable`` is null, as an operand of ``OR``."""
     tests = _OR.join(sql.SQL("{} IS NULL").format(sql.Identifier(*column)) for column in nullable)
     return sql.SQL("({})" if len(nullable) > 1 else "{}").format(tests)
 
 
-def _one_holds(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
+def _one_holds(table_parts: list[str], keys: list[JoinKey]) -> sql.Composable:
     """Return the clause that at least one of ``keys`` holds, given that none fails."""
     for predicates, nullable, _ in keys:
         if not nullable:
@@ -51,7 +51,7 @@ def _one_holds(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
         _AND.join(sql.SQL("{} IS NOT NULL").format(sql.Identifier(*column)) for column in nullable)
         for _, nullable, _ in keys
     ]
-    equalities: List[sql.Composable] = []
+    equalities: list[sql.Composable] = []
     for own in earlier[0]:
         whens = sql.SQL(" ").join(
             sql.SQL("WHEN {} THEN {}").format(test, sql.Identifier(*columns[own][0]))
@@ -61,7 +61,7 @@ def _one_holds(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
     return _AND.join(equalities)
 
 
-def _joined_on(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
+def _joined_on(table_parts: list[str], keys: list[JoinKey]) -> sql.Composable:
     """Return what the table is joined on: a row joins where one key holds and none fails.
 
     A key whose columns in the earlier table are null there neither holds nor fails. PostgreSQL hashes a join only
@@ -83,12 +83,12 @@ def _joined_on(table_parts: List[str], keys: List[JoinKey]) -> sql.Composable:
 
 
 async def select_joined_tmpl(
-    select_items: List[SelectItem],
+    select_items: list[SelectItem],
     columns: ColumnValues,
-    from_parts: List[str],
-    joins: List[JoinStep],
+    from_parts: list[str],
+    joins: list[JoinStep],
     *rows: *RowArguments,
-) -> List[Any]:
+) -> list[Any]:
     """Run the joined SELECT and return rows as ``model`` instances (or dicts).
 
     ``rows`` are the arguments of ``run_select`` from ``where`` on; their fields

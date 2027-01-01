@@ -171,7 +171,7 @@ async def test_a_json_column_of_a_joined_table_is_filtered_by_value(db):
     )
     async with served(select_joined=[["public.line", "public.head"]]) as call:
         tool = "select_joined_public_line_head"
-        assert "public.line.head_id = public.head.id" in call.tools[tool].description
+        assert "public.line.head_id = public.head.id" in call.description(tool)
         (row,) = await call(tool, where={"public_head_meta": {"eq": {"k": 1}}})
         assert row["public_line_note"] == "a"
 

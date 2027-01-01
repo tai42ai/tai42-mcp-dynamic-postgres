@@ -1,6 +1,6 @@
 """Pydantic models describing the WHERE-filter payload accepted by generated tools."""
 
-from typing import Any, Dict, List, Literal, Optional, Union, cast
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, Field, RootModel, model_validator
 
@@ -14,7 +14,7 @@ class KnnOp(BaseModel):
 
     model_config = {"extra": "forbid"}
 
-    query: List[float]
+    query: list[float]
     distance: Literal["l2", "inner_product", "cosine"] = "l2"
     threshold: float
 
@@ -24,26 +24,26 @@ class FilterOp(BaseModel):
 
     model_config = {"extra": "forbid"}
 
-    eq: Optional[Any] = None  # Equal
-    ne: Optional[Any] = None  # Not equal
-    gt: Optional[Any] = None  # Greater than
-    gte: Optional[Any] = None  # Greater than or equal
-    lt: Optional[Any] = None  # Less than
-    lte: Optional[Any] = None  # Less than or equal
+    eq: Any | None = None  # Equal
+    ne: Any | None = None  # Not equal
+    gt: Any | None = None  # Greater than
+    gte: Any | None = None  # Greater than or equal
+    lt: Any | None = None  # Less than
+    lte: Any | None = None  # Less than or equal
 
     # The value is bound verbatim; no wildcards are added. Include % / _ yourself.
-    like: Optional[str] = None  # LIKE <value>
-    not_like: Optional[str] = None  # NOT LIKE <value>
-    ilike: Optional[str] = None  # ILIKE <value> (PostgreSQL only)
-    not_ilike: Optional[str] = None  # NOT ILIKE <value> (PostgreSQL only)
+    like: str | None = None  # LIKE <value>
+    not_like: str | None = None  # NOT LIKE <value>
+    ilike: str | None = None  # ILIKE <value> (PostgreSQL only)
+    not_ilike: str | None = None  # NOT ILIKE <value> (PostgreSQL only)
 
-    in_: Optional[List[Any]] = Field(default=None, alias="in", min_length=1)  # IN (...)
-    not_in: Optional[List[Any]] = Field(default=None, min_length=1)  # NOT IN (...)
+    in_: list[Any] | None = Field(default=None, alias="in", min_length=1)  # IN (...)
+    not_in: list[Any] | None = Field(default=None, min_length=1)  # NOT IN (...)
 
-    between: Optional[List[Any]] = Field(default=None, min_length=2, max_length=2)  # BETWEEN [x, y]
-    is_null: Optional[bool] = None  # IS NULL / IS NOT NULL
+    between: list[Any] | None = Field(default=None, min_length=2, max_length=2)  # BETWEEN [x, y]
+    is_null: bool | None = None  # IS NULL / IS NOT NULL
 
-    knn: Optional[KnnOp] = None  # Vector KNN operator
+    knn: KnnOp | None = None  # Vector KNN operator
 
 
 class LogicalFilter(BaseModel):
@@ -51,12 +51,12 @@ class LogicalFilter(BaseModel):
 
     model_config = {"extra": "forbid"}
 
-    AND: Optional[List["WhereFilter"]] = None
-    OR: Optional[List["WhereFilter"]] = None
-    NOT: Optional["WhereFilter"] = None
+    AND: list["WhereFilter"] | None = None
+    OR: list["WhereFilter"] | None = None
+    NOT: "WhereFilter | None" = None
 
 
-class WhereFilter(RootModel[Union[LogicalFilter, Dict[str, FilterOp]]]):
+class WhereFilter(RootModel[LogicalFilter | dict[str, FilterOp]]):
     """A filter that is either a logical combinator or a map of field to operators."""
 
     model_config = {
