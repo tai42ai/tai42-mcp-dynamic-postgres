@@ -79,8 +79,7 @@ jobs:
         with:
           run: repo
 
-  # Heavy Docker/testcontainers lane. Skipped for a version-only bump; the
-  # `integration` job below is the stable required status that reports the outcome.
+  # Heavy Docker/testcontainers lane. Skipped for a version-only bump.
   integration-tests:
     needs: changes
     if: ${{ needs.changes.outputs.version_only != 'true' }}
@@ -96,30 +95,9 @@ jobs:
       - name: Integration tests (Docker / testcontainers)
         run: uv run pytest -m integration
 
-  # Stable required status for branch protection: always runs, and is green only when
-  # integration-tests passed, or was skipped because `changes` found a version-only bump.
-  integration:
-    needs: [changes, integration-tests]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Integration tests passed, or had nothing to test
-        env:
-          CHANGES: ${{ needs.changes.result }}
-          VERSION_ONLY: ${{ needs.changes.outputs.version_only }}
-          RESULT: ${{ needs.integration-tests.result }}
-        run: |
-          set -euo pipefail
-          echo "changes: ${CHANGES}, version_only: ${VERSION_ONLY}, integration-tests: ${RESULT}"
-          case "${CHANGES} ${VERSION_ONLY} ${RESULT}" in
-            "success false success"|"success true skipped") ;;
-            *) echo "::error::the integration tests did not pass"; exit 1 ;;
-          esac
-
   # The one required status: red unless every other job passed.
   ci-ok:
-    needs: [changes, lint, test, whole-repo-checks, integration-tests, integration]
+    needs: [changes, lint, test, whole-repo-checks, integration-tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
