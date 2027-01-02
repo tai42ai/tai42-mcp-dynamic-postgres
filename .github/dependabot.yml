@@ -32,7 +32,7 @@ updates:
       - dependency-name: fastmcp
         update-types:
           - version-update:semver-major
-      # fastmcp requires mcp <2, so a new mcp major cannot resolve either.
+      # Every fastmcp 3 requires mcp <2, so mcp's next major waits for fastmcp's.
       - dependency-name: mcp
         update-types:
           - version-update:semver-major
