@@ -32,6 +32,10 @@ updates:
       - dependency-name: fastmcp
         update-types:
           - version-update:semver-major
+      # Every fastmcp 3 requires mcp <2, so mcp's next major waits for fastmcp's.
+      - dependency-name: mcp
+        update-types:
+          - version-update:semver-major
       # The update of tai42-lint moves the tools of the lint group.
       - dependency-name: ruff
       - dependency-name: pyright
