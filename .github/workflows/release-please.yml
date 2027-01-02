@@ -12,9 +12,14 @@ concurrency:
   group: release-please
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write # push the release PR branch; create the tag + GitHub Release
       pull-requests: write # open and update the release PR
@@ -46,6 +51,7 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.pr != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
