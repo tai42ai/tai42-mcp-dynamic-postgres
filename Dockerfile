@@ -1,6 +1,6 @@
-FROM ghcr.io/astral-sh/uv:0.11.26 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
-FROM python:3.13-slim AS build
+FROM python:3.15-slim AS build
 
 COPY --from=uv /uv /usr/local/bin/uv
 
@@ -13,7 +13,7 @@ COPY src ./src
 # Install the versions of uv.lock without the tools of development, with the interpreter of the image.
 RUN uv sync --locked --no-dev --no-editable --compile-bytecode --no-python-downloads
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
